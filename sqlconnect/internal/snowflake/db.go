@@ -26,17 +26,12 @@ func NewDB(configJSON json.RawMessage) (*DB, error) {
 		return nil, err
 	}
 
-	connectionString, err := config.ConnectionString()
+	sfConfig, err := config.connectorConfig()
 	if err != nil {
 		return nil, err
 	}
-	// Build the connection from a parsed config so the HTTPS transport's dialer
-	// is guarded by the egress policy (validates the dialled IP). Snowflake has
-	// no SSH tunnel and no skipHostValidation, so loopback stays disallowed.
-	sfConfig, err := gosnowflake.ParseDSN(connectionString)
-	if err != nil {
-		return nil, err
-	}
+	// Guard the HTTPS dialled IP. The opaque wrapper prevents the driver from
+	// mutating the shared HTTP transport.
 	sfConfig.Transporter = opaqueTransport{util.GuardedHTTPTransport(false)}
 	db := sql.OpenDB(gosnowflake.NewConnector(gosnowflake.SnowflakeDriver{}, *sfConfig))
 

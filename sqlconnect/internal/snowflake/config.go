@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -116,11 +117,23 @@ func (c Config) validateConnectionFields() error {
 }
 
 func (c Config) ConnectionString() (dsn string, err error) {
-	if err := c.validateConnectionFields(); err != nil {
+	sc, err := c.driverConfig()
+	if err != nil {
 		return "", err
 	}
+	dsn, err = gosnowflake.DSN(sc)
+	if err != nil {
+		err = fmt.Errorf("creating dsn: %v", err)
+	}
+	return dsn, err
+}
 
-	sc := gosnowflake.Config{
+func (c Config) driverConfig() (*gosnowflake.Config, error) {
+	if err := c.validateConnectionFields(); err != nil {
+		return nil, err
+	}
+
+	sc := &gosnowflake.Config{
 		Authenticator:      gosnowflake.AuthTypeSnowflake,
 		User:               c.User,
 		Password:           c.Password,
@@ -144,7 +157,7 @@ func (c Config) ConnectionString() (dsn string, err error) {
 		sc.Authenticator = gosnowflake.AuthTypeJwt
 		privateKey, err := c.ParsePrivateKey()
 		if err != nil {
-			return "", fmt.Errorf("parsing private key: %w", err)
+			return nil, fmt.Errorf("parsing private key: %w", err)
 		}
 		sc.PrivateKey = privateKey
 	} else if c.UseOAuth {
@@ -162,12 +175,106 @@ func (c Config) ConnectionString() (dsn string, err error) {
 	if c.QueryTag != "" {
 		sc.Params["query_tag"] = &c.QueryTag
 	}
+	return sc, nil
+}
 
-	dsn, err = gosnowflake.DSN(&sc)
+func (c Config) connectorConfig() (*gosnowflake.Config, error) {
+	// The DSN stored whole seconds. The connector applies the driver's default
+	// login timeout when the truncated duration is zero.
+	c.LoginTimeout = c.LoginTimeout.Truncate(time.Second)
+	sc, err := c.driverConfig()
 	if err != nil {
-		err = fmt.Errorf("creating dsn: %v", err)
+		return nil, err
 	}
-	return dsn, err
+	if err := normalizeConnectorEndpoint(sc); err != nil {
+		return nil, err
+	}
+
+	// The formatter escaped these names once and ParseDSN decoded them twice.
+	// Keep the extra decode and surface malformed escapes during NewDB.
+	for _, name := range []*string{&sc.Database, &sc.Schema, &sc.Role, &sc.Warehouse} {
+		value, err := url.QueryUnescape(*name)
+		if err != nil {
+			return nil, err
+		}
+		*name = value
+	}
+	return sc, nil
+}
+
+// normalizeConnectorEndpoint reproduces the DSN formatter's and parser's
+// endpoint and credential checks. Connector.Connect supplies driver defaults.
+func normalizeConnectorEndpoint(sc *gosnowflake.Config) error {
+	account, region, host := sc.Account, sc.Region, sc.Host
+	if strings.EqualFold(region, "us-west-2") {
+		region = ""
+	}
+	if locator, embedded, _ := strings.Cut(account, "."); locator != "" && embedded != "" {
+		account = locator
+		if !strings.EqualFold(embedded, "us-west-2") {
+			if region != "" {
+				return legacyDSNError(gosnowflake.ErrCodeRegionOverlap, "two regions specified")
+			}
+			region = embedded
+		}
+	}
+
+	explicitHost := host != ""
+	if !explicitHost {
+		host = account
+		if region != "" {
+			host += "." + region
+		}
+		// The formatter chose the domain from the region before trimming it.
+		if strings.HasPrefix(strings.ToLower(region), "cn-") {
+			host += ".snowflakecomputing.cn"
+		} else {
+			host += ".snowflakecomputing.com"
+		}
+	}
+
+	account = normalizeLoginAccount(account, host)
+	switch {
+	case strings.Trim(account, " ") == "":
+		return legacyDSNError(gosnowflake.ErrCodeEmptyAccountCode, "account is empty")
+	case sc.Authenticator != gosnowflake.AuthTypeOAuth && strings.TrimSpace(sc.User) == "":
+		return legacyDSNError(gosnowflake.ErrCodeEmptyUsernameCode, "user is empty")
+	case sc.Authenticator != gosnowflake.AuthTypeOAuth && sc.Authenticator != gosnowflake.AuthTypeJwt && strings.TrimSpace(sc.Password) == "":
+		return legacyDSNError(gosnowflake.ErrCodeEmptyPasswordCode, "password is empty")
+	}
+
+	// Only explicit hosts carried an account parameter. ParseDSN inferred it
+	// again for a derived host. Its .global rewrite also ran for explicit hosts.
+	if !explicitHost {
+		account = ""
+	}
+	account = normalizeLoginAccount(account, host)
+	if strings.Trim(account, " ") == "" {
+		return &gosnowflake.SnowflakeError{Number: gosnowflake.ErrCodeEmptyAccountCode, Message: "account is empty"}
+	}
+
+	sc.Account = account
+	sc.Region = strings.Trim(region, " ")
+	sc.Host = host
+	return nil
+}
+
+func normalizeLoginAccount(account, host string) string {
+	lowerHost := strings.ToLower(host)
+	if strings.TrimSpace(account) == "" && strings.Contains(lowerHost, ".snowflakecomputing.") {
+		if dot := strings.IndexByte(host, '.'); dot > 0 {
+			account = host[:dot]
+		}
+	}
+	if dash := strings.LastIndexByte(account, '-'); dash > 0 && strings.Contains(lowerHost, ".global.") {
+		account = account[:dash]
+	}
+	return account
+}
+
+func legacyDSNError(code int, message string) error {
+	// ConnectionString exposed formatter errors as text, with no unwrap target.
+	return fmt.Errorf("creating dsn: %06d: %s", code, message)
 }
 
 func (c *Config) Parse(configJSON json.RawMessage) error {
