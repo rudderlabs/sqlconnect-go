@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.38.3](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.2...v1.38.3) (2026-12-08)
+
+
+### Miscellaneous
+
+* release 1.38.2 ([#617](https://github.com/rudderlabs/sqlconnect-go/issues/617)) ([c8685b7](https://github.com/rudderlabs/sqlconnect-go/commit/c8685b700f595b7a9ed2a063a2125eb6ee3967f7))
+* **snowflake:** build the connector from a typed config ([#622](https://github.com/rudderlabs/sqlconnect-go/issues/622)) ([c267a19](https://github.com/rudderlabs/sqlconnect-go/commit/c267a198f97ac01163924f3251c54f87d7ec3c67))
+
 ## [1.38.2](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.1...v1.38.2) (2026-11-27)
 
 
