@@ -153,6 +153,12 @@ func ExtraTests(t *testing.T, db sqlconnect.DB) {
 		})
 
 		t.Run("lookups pass while another session drops schemas", func(t *testing.T) {
+			columnCounts := map[sqlconnect.RelationRef]int{}
+			for _, relation := range relations {
+				cols, err := db.ListColumns(ctx, relation)
+				require.NoError(t, err)
+				columnCounts[relation] = len(cols)
+			}
 			dropCtx, stopDropping := context.WithCancel(ctx)
 			defer stopDropping()
 			var droppers sync.WaitGroup
@@ -177,7 +183,13 @@ func ExtraTests(t *testing.T, db sqlconnect.DB) {
 			var rounds int
 			for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); rounds++ {
 				for _, relation := range relations {
-					timed("ListColumns", func() error { _, err := db.ListColumns(ctx, relation); return err })
+					timed("ListColumns", func() error {
+						cols, err := db.ListColumns(ctx, relation)
+						if err == nil && len(cols) != columnCounts[relation] {
+							err = fmt.Errorf("%s: %d columns, want %d", relation, len(cols), columnCounts[relation])
+						}
+						return err
+					})
 					timed("svv_all_columns (before this change)", func() error { _, err := svvAllColumns(ctx, db, relation); return err })
 				}
 				exists, err := db.TableExists(ctx, table)
@@ -325,6 +337,15 @@ func testLeastPrivilegeListColumns(t *testing.T, adminConfig []byte) {
 		}
 	}
 	require.NotEmpty(t, before["selected"], "svv_all_columns should show the test user the columns of a table it can select")
+	// rudder-sources sorts Redshift errors by their text, so the log keeps the text of each miss.
+	for _, missing := range []sqlconnect.RelationRef{
+		sqlconnect.NewRelationRef("missing", sqlconnect.WithSchema(schema.Name)),
+		sqlconnect.NewRelationRef("missing", sqlconnect.WithSchema(schema.Name+"_missing")),
+	} {
+		_, err := userDB.ListColumns(ctx, missing)
+		require.Errorf(t, err, "it should fail to list columns for %s", missing)
+		t.Logf("ListColumns for %s as the test user: %v", missing, err)
+	}
 	t.Logf("svv_all_columns as the test user: %v", before)
 	t.Logf("ListColumns as the test user: %v", after)
 	require.Equal(t, before, after, "ListColumns should show the test user the columns that svv_all_columns showed")
