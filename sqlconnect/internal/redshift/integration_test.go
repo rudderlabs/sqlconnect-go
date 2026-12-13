@@ -232,15 +232,12 @@ func createAndDropSchemas(ctx context.Context, db sqlconnect.DB) (int, error) {
 			_, err = db.ExecContext(ctx, "CREATE VIEW "+quoted+".v AS SELECT a FROM "+quoted+".t WITH NO SCHEMA BINDING")
 		}
 		err = errors.Join(err, db.DropSchema(context.WithoutCancel(ctx), schema))
-		if err == nil {
+		// After the stop, the loop ends and ignores the error, because the stop can cut a statement.
+		// A cut statement can leave the schema; the weekly sweeper drops leftover tsqlcon_ schemas.
+		switch {
+		case err == nil:
 			drops++
-		}
-		if ctx.Err() != nil {
-			// A statement cut by the stop can fail the drop or leave the schema.
-			// The weekly sweeper drops leftover tsqlcon_ schemas.
-			return drops, nil
-		}
-		if err != nil {
+		case ctx.Err() == nil:
 			return drops, err
 		}
 	}
