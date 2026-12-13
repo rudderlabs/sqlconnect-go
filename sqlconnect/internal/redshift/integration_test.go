@@ -13,6 +13,9 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/sjson"
+
+	"github.com/rudderlabs/rudder-go-kit/testhelper/rand"
 
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 	integrationtest "github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/integration_test"
@@ -41,6 +44,10 @@ func TestRedshiftDB(t *testing.T) {
 		)
 
 		integrationtest.TestSshTunnelScenarios(t, redshift.DatabaseType, []byte(configJSON))
+
+		t.Run("list columns for a user with only schema usage and select grants", func(t *testing.T) {
+			testLeastPrivilegeListColumns(t, []byte(configJSON))
+		})
 	})
 
 	t.Run("redshift data driver", func(t *testing.T) {
@@ -161,13 +168,17 @@ func ExtraTests(t *testing.T, db sqlconnect.DB) {
 					failures[lookup] = append(failures[lookup], err.Error())
 				}
 			}
+			durations := map[string]time.Duration{}
+			timed := func(lookup string, f func() error) {
+				start := time.Now()
+				record(lookup, f())
+				durations[lookup] += time.Since(start)
+			}
 			var rounds int
 			for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); rounds++ {
 				for _, relation := range relations {
-					_, err := db.ListColumns(ctx, relation)
-					record("ListColumns", err)
-					_, err = svvAllColumns(ctx, db, relation)
-					record("svv_all_columns (before this change)", err)
+					timed("ListColumns", func() error { _, err := db.ListColumns(ctx, relation); return err })
+					timed("svv_all_columns (before this change)", func() error { _, err := svvAllColumns(ctx, db, relation); return err })
 				}
 				exists, err := db.TableExists(ctx, table)
 				if err == nil && !exists {
@@ -186,6 +197,9 @@ func ExtraTests(t *testing.T, db sqlconnect.DB) {
 			require.Positive(t, lo.Sum(drops), "the other sessions should drop at least one schema during the lookups")
 
 			t.Logf("%d rounds, %d schemas dropped", rounds, lo.Sum(drops))
+			for lookup, d := range durations {
+				t.Logf("%s took %s per call on average", lookup, d/time.Duration(rounds*len(relations)))
+			}
 			for lookup, errs := range failures {
 				t.Logf("%s failed %d times, first error: %s", lookup, len(errs), errs[0])
 			}
@@ -242,4 +256,76 @@ func createAndDropSchemas(ctx context.Context, db sqlconnect.DB) (int, error) {
 		}
 	}
 	return drops, nil
+}
+
+// testLeastPrivilegeListColumns compares ListColumns with the svv_all_columns query for a user
+// that has USAGE on the schema and one kind of grant per relation.
+func testLeastPrivilegeListColumns(t *testing.T, adminConfig []byte) {
+	ctx := context.Background()
+	admin, err := sqlconnect.NewDB(redshift.DatabaseType, adminConfig)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
+
+	schema := sqlconnect.SchemaRef{Name: integrationtest.GenerateTestSchema(strings.ToLower)}
+	require.NoError(t, admin.CreateSchema(ctx, schema))
+	user := "tsqlcon_user_" + strings.ToLower(rand.String(12))
+	password := "Aa1" + rand.String(24)
+	q := admin.QuoteIdentifier
+	s := q(schema.Name)
+	t.Cleanup(func() {
+		dropSchemaErr := admin.DropSchema(context.Background(), schema)
+		_, dropUserErr := admin.ExecContext(context.Background(), "DROP USER IF EXISTS "+q(user))
+		require.NoError(t, errors.Join(dropSchemaErr, dropUserErr), "it should drop the test schema and user")
+	})
+	for _, stmt := range []string{
+		"CREATE TABLE " + s + ".selected (a INT, b VARCHAR(10))",
+		"CREATE TABLE " + s + ".column_selected (a INT, b VARCHAR(10))",
+		"CREATE TABLE " + s + ".not_selected (a INT, b VARCHAR(10))",
+		"CREATE VIEW " + s + ".late_binding AS SELECT a, b FROM " + s + ".not_selected WITH NO SCHEMA BINDING",
+		"CREATE USER " + q(user) + " PASSWORD '" + password + "'",
+	} {
+		_, err := admin.ExecContext(ctx, stmt)
+		require.NoErrorf(t, err, "it should run %q; the test user needs the CREATEUSER privilege", strings.SplitN(stmt, " PASSWORD", 2)[0])
+	}
+	for _, stmt := range []string{
+		"GRANT USAGE ON SCHEMA " + s + " TO " + q(user),
+		"GRANT SELECT ON " + s + ".selected TO " + q(user),
+		"GRANT SELECT (a) ON " + s + ".column_selected TO " + q(user),
+		"GRANT SELECT ON " + s + ".late_binding TO " + q(user),
+	} {
+		_, err := admin.ExecContext(ctx, stmt)
+		require.NoErrorf(t, err, "it should run %q", stmt)
+	}
+
+	userConfig, err := sjson.SetBytes(adminConfig, "user", user)
+	require.NoError(t, err)
+	userConfig, err = sjson.SetBytes(userConfig, "password", password)
+	require.NoError(t, err)
+	userDB, err := sqlconnect.NewDB(redshift.DatabaseType, userConfig)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = userDB.Close() })
+
+	before := map[string][][2]string{}
+	after := map[string][][2]string{}
+	for _, name := range []string{"selected", "column_selected", "not_selected", "late_binding"} {
+		relation := sqlconnect.NewRelationRef(name, sqlconnect.WithSchema(schema.Name))
+		// A relation the user cannot see gives an error or no rows; both count as no columns.
+		cols, err := svvAllColumns(ctx, userDB, relation)
+		if err != nil {
+			t.Logf("svv_all_columns for %s as the test user: %v", relation, err)
+		}
+		before[name] = cols
+		listed, err := userDB.ListColumns(ctx, relation)
+		if err != nil {
+			t.Logf("ListColumns for %s as the test user: %v", relation, err)
+		}
+		after[name] = nil
+		for _, col := range listed {
+			after[name] = append(after[name], [2]string{col.Name, col.RawType})
+		}
+	}
+	require.NotEmpty(t, before["selected"], "svv_all_columns should show the test user the columns of a table it can select")
+	t.Logf("svv_all_columns as the test user: %v", before)
+	t.Logf("ListColumns as the test user: %v", after)
+	require.Equal(t, before, after, "ListColumns should show the test user the columns that svv_all_columns showed")
 }
