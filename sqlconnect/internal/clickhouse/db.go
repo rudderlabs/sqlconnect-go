@@ -135,7 +135,12 @@ func (g *connectGuard) Connect(parent context.Context) (driver.Conn, error) {
 	if m, ok := parent.Value(helloOverrideKey{}).(map[string]any); ok {
 		hello = m
 	}
-	ctx = ch.Context(ctx, ch.WithSettings(ch.Settings(hello)), ch.WithQueryID(clickhousequery.NewQueryID()))
+	// clickhouse-go strips per-query context options from its HTTP handshake, so
+	// guardedTransport applies the hello settings and query id from helloRequestKey.
+	ctx = context.WithValue(ctx, helloRequestKey{}, helloRequest{
+		settings: hello,
+		queryID:  clickhousequery.NewQueryID(),
+	})
 	conn, err := g.next.Connect(ctx)
 	if err != nil {
 		return nil, bound("connect", "", err)
@@ -146,6 +151,15 @@ func (g *connectGuard) Connect(parent context.Context) (driver.Conn, error) {
 // helloOverrideKey replaces the hello map of one connection open. Only the
 // validation lookup of a refused hello setting sets it.
 type helloOverrideKey struct{}
+
+// helloRequestKey passes the connection-open hello settings and query id to
+// guardedTransport so clickhouse-go's handshake option stripping does not drop them.
+type helloRequestKey struct{}
+
+type helloRequest struct {
+	settings map[string]any
+	queryID  string
+}
 
 func (g *connectGuard) Driver() driver.Driver { return g.next.Driver() }
 

@@ -123,13 +123,18 @@ func (db *DB) ValidateContext(ctx context.Context) (sqlconnect.ValidationResult,
 	case <-ctx.Done():
 		return res, stageErr(0, "network", ctx.Err())
 	}
-	refused := func(code int32) string { return db.refusedOpenSetting(ctx, code) }
 	budget := newReadBudget(ctx, validationBudget)
 	openCtx, cancel := context.WithTimeout(ctx, validationOpenTimeout)
 	defer cancel()
+	openMaxExec := 0
+	if dl, ok := openCtx.Deadline(); ok {
+		if sec := time.Until(dl).Seconds(); sec > 1 {
+			openMaxExec = int(sec + 5)
+		}
+	}
 	conn, err := db.Conn(openCtx)
 	if err != nil {
-		return res, openFailure(err, refused)
+		return res, openFailure(err, func(code int32) string { return db.refusedOpenSetting(ctx, openMaxExec, code) })
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -141,9 +146,12 @@ func (db *DB) ValidateContext(ctx context.Context) (sqlconnect.ValidationResult,
 	openBudget := budget.within(validationOpenTimeout)
 	versionCtx, stopVersion := openBudget.context(ctx)
 	defer stopVersion()
-	control := driverExec{conn: conn, settings: openBudget.settings(helloSettings)}
+	versionSettings := openBudget.settings(helloSettings)()
+	control := driverExec{conn: conn, settings: func() map[string]any { return maps.Clone(versionSettings) }}
 	if err := control.QueryRowContext(versionCtx, "SELECT version(), currentDatabase()").Scan(&version, &current); err != nil {
-		return res, openFailure(err, refused)
+		return res, openFailure(err, func(code int32) string {
+			return refusedStage1Setting(ctx, conn, versionSettings, code)
+		})
 	}
 	if v, err := parseVersion(version); err != nil || less(v, versionFloor) {
 		return res, stageErr(1, "version", cherr.New(cherr.CodeVersionBelowFloor, "",
@@ -384,14 +392,11 @@ func openFailure(err error, refused func(code int32) string) error {
 }
 
 // refusedOpenSetting names the setting that a connection open refused with
-// code. The error text is redacted, so it opens connections outside the pool.
-// The first has an empty map and no deadline: clickhouse-go still adds
-// network_compression_method, so a refusal names that setting. The next ones
-// carry one hello setting each and no deadline, and the first one refused
-// with the same code names its setting. If none is, it opens one with an
-// empty map and a deadline, which adds max_execution_time. The result is
-// always a fixed name, or "".
-func (db *DB) refusedOpenSetting(ctx context.Context, code int32) string {
+// code. The error text is redacted, so it opens connections outside the pool
+// on a deadline-free context. It checks an empty map first (for driver-added
+// compression settings), then each hello setting, and finally max_execution_time
+// with the value sent by the failed open. The result is always a fixed name, or "".
+func (db *DB) refusedOpenSetting(ctx context.Context, openMaxExec int, code int32) string {
 	if db.connector == nil {
 		return ""
 	}
@@ -418,10 +423,41 @@ func (db *DB) refusedOpenSetting(ctx context.Context, code int32) string {
 			return k
 		}
 	}
-	dctx, dcancel := context.WithTimeout(octx, validationOpenTimeout)
-	defer dcancel()
-	if refusedWith(dctx, map[string]any{}) {
+	if openMaxExec > 0 && refusedWith(octx, map[string]any{"max_execution_time": openMaxExec}) {
 		return "max_execution_time"
+	}
+	return ""
+}
+
+// refusedStage1Setting names the setting that the stage 1 version query
+// refused with code on an already-open connection. It probes an empty map
+// first to catch driver-added compression settings (which clickhouse-go sends
+// only after the handshake completes), then each setting sent by the failed
+// version query.
+func refusedStage1Setting(ctx context.Context, conn *sql.Conn, sent map[string]any, code int32) string {
+	octx, stop := withoutDeadline(ctx)
+	defer stop()
+	timer := time.AfterFunc(validationOpenTimeout, stop)
+	defer timer.Stop()
+	refusedWith := func(m map[string]any) bool {
+		qctx := clickhousequery.WithStatement(octx, m, clickhousequery.NewQueryID())
+		rows, err := conn.QueryContext(qctx, "SELECT 1")
+		if err != nil {
+			return classify(err).ServerCode == code
+		}
+		defer func() { _ = rows.Close() }()
+		if err := rows.Err(); err != nil {
+			return classify(err).ServerCode == code
+		}
+		return false
+	}
+	if refusedWith(map[string]any{}) {
+		return "network_compression_method"
+	}
+	for _, k := range slices.Sorted(maps.Keys(sent)) {
+		if refusedWith(map[string]any{k: sent[k]}) {
+			return k
+		}
 	}
 	return ""
 }

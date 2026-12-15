@@ -6,8 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	tunnelhelper "github.com/rudderlabs/rudder-go-kit/sqltunnels/tunnel/testhelper"
 	"github.com/rudderlabs/rudder-go-kit/testhelper"
-	tunnelhelper "github.com/rudderlabs/sql-tunnels/tunnel/testhelper"
 
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/sshtunnel"
 )
