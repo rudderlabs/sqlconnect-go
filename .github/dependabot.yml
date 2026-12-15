@@ -6,12 +6,33 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 10
-      semver-patch-days: 5
+      semver-patch-days: 7
       exclude:
         - "github.com/rudderlabs/*"
+    groups:
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+      go-deps:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 10
+      exclude:
+        - "rudderlabs/*"
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+      actions:
+        patterns:
+          - "*"

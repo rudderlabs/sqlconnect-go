@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -36,6 +37,32 @@ func newTransportFunc() func(*http.Transport) (http.RoundTripper, error) {
 }
 
 func (g *guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	ctx := r.Context()
+	hr, hasHello := ctx.Value(helloRequestKey{}).(helloRequest)
+	deadlineSec := 0
+	if dl, ok := ctx.Deadline(); ok {
+		// Preserve clickhouse-go v2.49.0's deadline-to-max_execution_time bound:
+		// when more than 1 s remains, bound server execution to remaining seconds + 5.
+		if sec := time.Until(dl).Seconds(); sec > 1 {
+			deadlineSec = int(sec + 5)
+		}
+	}
+	if hasHello || deadlineSec > 0 {
+		r = r.Clone(ctx)
+		q := r.URL.Query()
+		if hasHello {
+			if hr.queryID != "" {
+				q.Set("query_id", hr.queryID)
+			}
+			for k, v := range hr.settings {
+				q.Set(k, fmt.Sprint(v))
+			}
+		}
+		if deadlineSec > 0 {
+			q.Set("max_execution_time", strconv.Itoa(deadlineSec))
+		}
+		r.URL.RawQuery = q.Encode()
+	}
 	resp, err := g.next.RoundTrip(r)
 	if err != nil {
 		return nil, err

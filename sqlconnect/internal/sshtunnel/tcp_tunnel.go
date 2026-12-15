@@ -5,7 +5,7 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/rudderlabs/sql-tunnels/tunnel"
+	"github.com/rudderlabs/rudder-go-kit/sqltunnels/tunnel"
 )
 
 // NewTcpTunnel creates a new ssh tunnel forwading tcp traffic

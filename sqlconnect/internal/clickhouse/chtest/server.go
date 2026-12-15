@@ -479,7 +479,7 @@ type QueryLogRow struct {
 // the admin statements this package sends, which carry the Go HTTP user agent.
 const driverRows = "type != 'QueryStart' AND http_user_agent LIKE '%clickhouse-go/%'"
 
-const helloPrefix = "SELECT displayName(), version(), revision(), timezone()"
+const helloPrefix = "SELECT displayName(), version(), revision(), "
 
 func (s *Server) queryLog(t *testing.T, where string) []QueryLogRow {
 	t.Helper()
