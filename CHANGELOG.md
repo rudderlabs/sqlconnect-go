@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.38.4](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.3...v1.38.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** clear open Go advisories and bump goqu to v10.3.2 (SEC-1323) ([#625](https://github.com/rudderlabs/sqlconnect-go/issues/625)) ([3162f6b](https://github.com/rudderlabs/sqlconnect-go/commit/3162f6bdeb52e02ce4ff9fd967b8228010030088))
+
+
+### Miscellaneous
+
+* **ci:** remove pr-description-enforcer workflow ([#624](https://github.com/rudderlabs/sqlconnect-go/issues/624)) ([dbb1ef1](https://github.com/rudderlabs/sqlconnect-go/commit/dbb1ef1c94ca8e05456f86b12baba7a496c8f212))
+* **sshtunnel:** migrate sql-tunnels to rudder-go-kit v0.91.0 ([#626](https://github.com/rudderlabs/sqlconnect-go/issues/626)) ([d5a654e](https://github.com/rudderlabs/sqlconnect-go/commit/d5a654e38edc658822d59608870b6bf9ed4fc705))
+
 ## [1.38.2](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.1...v1.38.2) (2026-11-27)
 
 
