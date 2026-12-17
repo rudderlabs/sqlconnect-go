@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"database/sql/driver"
 	"io"
 
@@ -10,6 +11,8 @@ import (
 type bigQueryRows struct {
 	source bigQuerySource
 	schema bigQuerySchema
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func (rows *bigQueryRows) ensureSchema() {
@@ -24,18 +27,33 @@ func (rows *bigQueryRows) Columns() []string {
 }
 
 func (rows *bigQueryRows) Close() error {
+	if rows.cancel != nil {
+		rows.cancel()
+	}
 	return nil
 }
 
 func (rows *bigQueryRows) Next(dest []driver.Value) error {
 	rows.ensureSchema()
 
+	// Honor the statement context even when the upstream iterator has cached
+	// rows from the initial response.
+	if err := rows.ctx.Err(); err != nil {
+		return err
+	}
+
 	values, err := rows.source.Next()
 	if err == iterator.Done {
+		if rows.cancel != nil {
+			rows.cancel()
+		}
 		return io.EOF
 	}
 
 	if err != nil {
+		if rows.cancel != nil {
+			rows.cancel()
+		}
 		return err
 	}
 

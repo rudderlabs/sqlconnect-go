@@ -41,12 +41,23 @@ func (statement *bigQueryStatement) ExecContext(ctx context.Context, args []driv
 		return nil, err
 	}
 
-	rowIterator, err := query.Read(ctx)
+	stmtCtx, cancel := statement.connection.statementContext(ctx)
+	defer cancel()
+
+	var result *bigQueryResult
+	err = statement.executeWithRetry(stmtCtx, func() error {
+		rowIterator, execErr := query.Read(stmtCtx)
+		if execErr != nil {
+			return execErr
+		}
+		result = &bigQueryResult{rowIterator}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &bigQueryResult{rowIterator}, nil
+	return result, nil
 }
 
 func (statement *bigQueryStatement) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
@@ -55,14 +66,38 @@ func (statement *bigQueryStatement) QueryContext(ctx context.Context, args []dri
 		return nil, err
 	}
 
-	rowIterator, err := query.Read(ctx)
+	stmtCtx, cancel := statement.connection.statementContext(ctx)
+	var rows *bigQueryRows
+	defer func() {
+		if rows == nil {
+			cancel()
+		}
+	}()
+
+	err = statement.executeWithRetry(stmtCtx, func() error {
+		rowIterator, execErr := query.Read(stmtCtx)
+		if execErr != nil {
+			return execErr
+		}
+		rows = &bigQueryRows{
+			source: createSourceFromRowIterator(rowIterator),
+			ctx:    stmtCtx,
+			cancel: cancel,
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &bigQueryRows{
-		source: createSourceFromRowIterator(rowIterator),
-	}, nil
+	return rows, nil
+}
+
+// executeWithRetry runs fn, retrying retryable errors.  The deadline is
+// opt-in: when maxRetryDuration is configured the statement context carries
+// that timeout, otherwise retries are bounded only by the caller's context.
+func (statement *bigQueryStatement) executeWithRetry(ctx context.Context, fn func() error) error {
+	return ExecuteWithRetry(ctx, DefaultRetryOptions(), fn)
 }
 
 func (statement bigQueryStatement) Exec(args []driver.Value) (driver.Result, error) {

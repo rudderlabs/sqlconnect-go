@@ -11,10 +11,11 @@ import (
 )
 
 type bigQueryConnection struct {
-	ctx    context.Context
-	client *bigquery.Client
-	closed bool
-	bad    bool
+	ctx         context.Context
+	client      *bigquery.Client
+	closed      bool
+	bad         bool
+	retryConfig *RetryConfig
 }
 
 func (connection *bigQueryConnection) GetContext() context.Context {
@@ -75,4 +76,14 @@ func (bigQueryConnection) CheckNamedValue(*driver.NamedValue) error {
 // BigqueryClient returns the underlying bigquery.Client (for those hard to reach places...)
 func (connection *bigQueryConnection) BigqueryClient() *bigquery.Client {
 	return connection.client
+}
+
+// statementContext returns a context that bounds a single statement.  When a
+// maxRetryDuration is configured it also applies that timeout, while a shorter
+// caller deadline is preserved automatically by context.WithTimeout.
+func (connection *bigQueryConnection) statementContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if connection.retryConfig != nil && connection.retryConfig.MaxRetryDuration != nil {
+		return context.WithTimeout(ctx, *connection.retryConfig.MaxRetryDuration)
+	}
+	return context.WithCancel(ctx)
 }

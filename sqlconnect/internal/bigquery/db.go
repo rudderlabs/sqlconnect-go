@@ -43,7 +43,12 @@ func NewDBWithTokenSource(configJSON json.RawMessage, tokenSource oauth2.TokenSo
 		return nil, errCredentialsWithTokenSource
 	}
 
-	db := sql.OpenDB(driver.NewConnector(config.ProjectID, selectClientOptions(config, tokenSource)...))
+	var retryConfig *driver.RetryConfig
+	if d := config.getMaxRetryDuration(); d != nil {
+		retryConfig = &driver.RetryConfig{MaxRetryDuration: d}
+	}
+
+	db := sql.OpenDB(driver.NewConnectorWithRetry(config.ProjectID, retryConfig, selectClientOptions(config, tokenSource)...))
 
 	return &DB{
 		DB: base.NewDB(
