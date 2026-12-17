@@ -47,11 +47,12 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 		_ = db.QueryRowContext(ctx, "show enable_case_sensitive_identifier").Scan(&caseSensitive)
 	}()
 
+	d := newDialect(DialectConfig{EnableCaseSensitiveIdentifier: caseSensitive == "on"})
 	return &DB{
 		DB: base.NewDB(
 			db,
 			tunnelCloser,
-			base.WithDialect(newDialect(DialectConfig{EnableCaseSensitiveIdentifier: caseSensitive == "on"})),
+			base.WithDialect(d),
 			base.WithColumnTypeMappings(getColumnTypeMappings(useLegacyMappings)),
 			base.WithJsonRowMapper(getJonRowMapper(useLegacyMappings)),
 			base.WithSQLCommandsOverride(func(cmds base.SQLCommands) base.SQLCommands {
@@ -98,12 +99,13 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 					}
 					return stmt
 				}
+				// SVV_ALL_COLUMNS fails with 3F000 when another session drops any schema; SHOW COLUMNS reads only this table.
 				cmds.ListColumns = func(catalog, schema, table base.UnquotedIdentifier) (string, string, string) {
-					stmt := fmt.Sprintf("SELECT column_name, data_type FROM SVV_ALL_COLUMNS WHERE schema_name = '%[1]s' AND table_name = '%[2]s'", base.EscapeSqlString(schema), base.EscapeSqlString(table))
+					relation := d.QuoteIdentifier(string(schema)) + "." + d.QuoteIdentifier(string(table))
 					if catalog != "" {
-						stmt += fmt.Sprintf(" AND database_name = '%[1]s'", base.EscapeSqlString(catalog))
+						relation = d.QuoteIdentifier(string(catalog)) + "." + relation
 					}
-					return stmt + " ORDER BY ordinal_position ASC", "column_name", "data_type"
+					return "SHOW COLUMNS FROM TABLE " + relation + " LIMIT 10000", "column_name", "data_type"
 				}
 				return cmds
 			}),
