@@ -85,10 +85,7 @@ func ExecuteWithRetry(ctx context.Context, opts RetryOptions, fn func() error) e
 		case <-time.After(sleepDuration):
 		}
 
-		next := time.Duration(float64(backoff) * opts.Multiplier)
-		if next > opts.MaxBackoff {
-			next = opts.MaxBackoff
-		}
+		next := min(time.Duration(float64(backoff)*opts.Multiplier), opts.MaxBackoff)
 		backoff = next
 	}
 }

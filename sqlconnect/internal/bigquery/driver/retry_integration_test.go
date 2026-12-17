@@ -19,7 +19,7 @@ import (
 
 func TestBigQueryRetrySyncQuery(t *testing.T) {
 	server := newBQServer()
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		return response{
 			status: http.StatusOK,
 			body: map[string]any{
@@ -57,7 +57,7 @@ func TestBigQueryRetrySyncQuery(t *testing.T) {
 
 func TestBigQueryRetryTwoPageIteration(t *testing.T) {
 	server := newBQServer()
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		switch r.Method {
 		case http.MethodPost:
 			return response{
@@ -120,7 +120,7 @@ func TestBigQueryRetryTwoPageIteration(t *testing.T) {
 func TestBigQueryRetryTableUpdateWithTimeout(t *testing.T) {
 	server := newBQServer()
 	attempts := 0
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		attempts++
 		if attempts < 3 {
 			return response{status: http.StatusBadRequest, body: tableUpdateRateLimitError()}
@@ -156,6 +156,7 @@ func TestBigQueryRetryTableUpdateWithTimeout(t *testing.T) {
 	var c1 string
 	require.NoError(t, rows.Scan(&c1))
 	require.Equal(t, "hello", c1)
+	require.NoError(t, rows.Err())
 
 	snapshot := server.snapshot()
 	require.Len(t, snapshot, 3, "expected 3 query submissions: 2 retries + 1 success")
@@ -167,7 +168,7 @@ func TestBigQueryRetryTableUpdateWithTimeout(t *testing.T) {
 func TestBigQueryRetryResultWaiting(t *testing.T) {
 	server := newBQServer()
 	attempts := 0
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		switch r.Method {
 		case http.MethodPost:
 			// First submission succeeds but job is not complete.
@@ -216,6 +217,7 @@ func TestBigQueryRetryResultWaiting(t *testing.T) {
 	var c1 string
 	require.NoError(t, rows.Scan(&c1))
 	require.Equal(t, "hello", c1)
+	require.NoError(t, rows.Err())
 
 	snapshot := server.snapshot()
 	var posts, gets int
@@ -234,7 +236,7 @@ func TestBigQueryRetryResultWaiting(t *testing.T) {
 func TestBigQueryRetryTableUpdateWithoutTimeout(t *testing.T) {
 	server := newBQServer()
 	attempts := 0
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		attempts++
 		if attempts < 3 {
 			return response{status: http.StatusBadRequest, body: tableUpdateRateLimitError()}
@@ -262,8 +264,7 @@ func TestBigQueryRetryTableUpdateWithoutTimeout(t *testing.T) {
 	db := sql.OpenDB(connector)
 	defer db.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	rows, err := db.QueryContext(ctx, "SELECT c1")
 	require.NoError(t, err)
@@ -273,6 +274,7 @@ func TestBigQueryRetryTableUpdateWithoutTimeout(t *testing.T) {
 	var c1 string
 	require.NoError(t, rows.Scan(&c1))
 	require.Equal(t, "hello", c1)
+	require.NoError(t, rows.Err())
 
 	snapshot := server.snapshot()
 	require.Len(t, snapshot, 3, "expected 3 query submissions without a configured timeout")
@@ -280,7 +282,7 @@ func TestBigQueryRetryTableUpdateWithoutTimeout(t *testing.T) {
 
 func TestBigQueryRetryNonRetryableError(t *testing.T) {
 	server := newBQServer()
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		return response{
 			status: http.StatusBadRequest,
 			body:   googleapiErrorBody(400, ReasonInvalidQuery, "Syntax error: Expected end of input but got keyword SELECT"),
@@ -298,7 +300,15 @@ func TestBigQueryRetryNonRetryableError(t *testing.T) {
 	db := sql.OpenDB(connector)
 	defer db.Close()
 
-	_, err := db.QueryContext(context.Background(), "SELECT bad syntax")
+	rows, err := db.QueryContext(context.Background(), "SELECT bad syntax")
+	if err == nil {
+		// QueryContext was expected to fail; if it did not, drain and report
+		// the rows so the failure is a clear assertion rather than a leak.
+		defer rows.Close()
+		for rows.Next() {
+		}
+		require.Fail(t, "expected QueryContext to fail on a non-retryable error", "rows.Err: %v", rows.Err())
+	}
 	require.Error(t, err)
 
 	var gErr *googleapi.Error
@@ -311,7 +321,7 @@ func TestBigQueryRetryNonRetryableError(t *testing.T) {
 
 func TestBigQueryRetryCancellationNotMasked(t *testing.T) {
 	server := newBQServer()
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		return response{status: http.StatusBadRequest, body: tableUpdateRateLimitError()}
 	})
 	server.start()
@@ -330,14 +340,22 @@ func TestBigQueryRetryCancellationNotMasked(t *testing.T) {
 	// Cancel after a short delay to interrupt the retry backoff.
 	time.AfterFunc(100*time.Millisecond, cancel)
 
-	_, err := db.QueryContext(ctx, "SELECT c1")
+	rows, err := db.QueryContext(ctx, "SELECT c1")
+	if err == nil {
+		// QueryContext was expected to fail; if it did not, drain and report
+		// the rows so the failure is a clear assertion rather than a leak.
+		defer rows.Close()
+		for rows.Next() {
+		}
+		require.Fail(t, "expected QueryContext to fail on cancellation", "rows.Err: %v", rows.Err())
+	}
 	require.Error(t, err)
 	require.True(t, errors.Is(err, context.Canceled), "expected context.Canceled, got %v", err)
 }
 
 func TestBigQueryRetryContextBoundsPaging(t *testing.T) {
 	server := newBQServer()
-	server.setHandler(func(r *http.Request, state *bqServerState) response {
+	server.setHandler(func(r *http.Request) response {
 		switch r.Method {
 		case http.MethodPost:
 			return response{

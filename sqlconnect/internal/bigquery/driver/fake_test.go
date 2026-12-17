@@ -11,21 +11,13 @@ import (
 type bqServer struct {
 	*httptest.Server
 	mu       sync.Mutex
-	handler  func(r *http.Request, state *bqServerState) response
+	handler  func(r *http.Request) response
 	requests []requestLog
 }
 
 type requestLog struct {
 	method string
 	path   string
-}
-
-type bqServerState struct {
-	queryCount   int
-	pollCount    int
-	pageCount    int
-	pageTokenOut string
-	pageTokenIn  string
 }
 
 type response struct {
@@ -45,7 +37,7 @@ func (s *bqServer) snapshot() []requestLog {
 	return out
 }
 
-func (s *bqServer) setHandler(h func(r *http.Request, state *bqServerState) response) {
+func (s *bqServer) setHandler(h func(r *http.Request) response) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.handler = h
@@ -57,8 +49,7 @@ func (s *bqServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	handler := s.handler
 	s.mu.Unlock()
 
-	state := &bqServerState{}
-	resp := handler(r, state)
+	resp := handler(r)
 
 	w.Header().Set("Content-Type", "application/json; charset=UTF-8")
 	w.WriteHeader(resp.status)
@@ -66,7 +57,7 @@ func (s *bqServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *bqServer) httpClient() *http.Client {
-	return s.Server.Client()
+	return s.Client()
 }
 
 func (s *bqServer) start() {
