@@ -99,15 +99,13 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 					}
 					return stmt
 				}
-				// SHOW COLUMNS reads one table. SVV_ALL_COLUMNS resolves every schema first,
-				// so a DROP SCHEMA in any other session fails it with 3F000.
-				// AWS documents that SHOW COLUMNS covers local, datashare and external tables, like SVV_ALL_COLUMNS.
+				// SVV_ALL_COLUMNS fails with 3F000 when another session drops any schema; SHOW COLUMNS reads only this table.
 				cmds.ListColumns = func(catalog, schema, table base.UnquotedIdentifier) (string, string, string) {
 					relation := d.QuoteIdentifier(string(schema)) + "." + d.QuoteIdentifier(string(table))
 					if catalog != "" {
 						relation = d.QuoteIdentifier(string(catalog)) + "." + relation
 					}
-					return "SHOW COLUMNS FROM TABLE " + relation, "column_name", "data_type"
+					return "SHOW COLUMNS FROM TABLE " + relation + " LIMIT 10000", "column_name", "data_type"
 				}
 				return cmds
 			}),
