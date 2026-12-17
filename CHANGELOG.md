@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.38.5](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.4...v1.38.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **redshift:** list columns with SHOW COLUMNS, scoped to one table ([#623](https://github.com/rudderlabs/sqlconnect-go/issues/623)) ([946eed7](https://github.com/rudderlabs/sqlconnect-go/commit/946eed743bb8be530261206634de01a84d6c068a))
+
 ## [1.38.4](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.3...v1.38.4) (2026-12-15)
 
 
