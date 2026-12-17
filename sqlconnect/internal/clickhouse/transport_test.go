@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -186,4 +188,67 @@ func TestCloseIdleConnectionsForwarded(t *testing.T) {
 	_ = resp.Body.Close()
 	c.CloseIdleConnections()
 	require.Eventually(t, func() bool { return closed.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestTransportAppliesHelloAndDeadline(t *testing.T) {
+	queries := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	rt, err := newTransportFunc()(http.DefaultTransport.(*http.Transport).Clone())
+	require.NoError(t, err)
+	defer rt.(*guardedTransport).CloseIdleConnections()
+	client := &http.Client{Transport: rt}
+
+	t.Run("hello settings and query id", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), helloRequestKey{}, helloRequest{
+			settings: map[string]any{"offset": 0, "limit": 0, "send_progress_in_http_headers": 0},
+			queryID:  "retl-hello-1",
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/?default_format=Native", strings.NewReader("SELECT 1"))
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		gotQuery := <-queries
+		require.Equal(t, "default_format=Native", req.URL.RawQuery, "input request URL must not be mutated")
+		vals, err := url.ParseQuery(gotQuery)
+		require.NoError(t, err)
+		require.Equal(t, "retl-hello-1", vals.Get("query_id"))
+		require.Equal(t, "0", vals.Get("offset"))
+		require.Equal(t, "0", vals.Get("limit"))
+		require.Equal(t, "0", vals.Get("send_progress_in_http_headers"))
+	})
+
+	t.Run("deadline over 1s sets max_execution_time", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/?max_execution_time=77", strings.NewReader("SELECT 1"))
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		gotQuery := <-queries
+		require.Equal(t, "max_execution_time=77", req.URL.RawQuery, "input request URL must not be mutated")
+		vals, err := url.ParseQuery(gotQuery)
+		require.NoError(t, err)
+		seconds, err := strconv.Atoi(vals.Get("max_execution_time"))
+		require.NoError(t, err)
+		require.InDelta(t, 45, seconds, 2)
+	})
+
+	t.Run("deadline under 1s preserves existing settings", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/?max_execution_time=77", strings.NewReader("SELECT 1"))
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		gotQuery := <-queries
+		require.Equal(t, "max_execution_time=77", gotQuery)
+	})
 }

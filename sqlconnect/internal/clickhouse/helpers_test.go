@@ -92,7 +92,7 @@ func openViaWithPassword(t *testing.T, srv *chtest.Server, p *chtest.Proxy, secu
 
 // isHello matches the query clickhouse-go sends when it opens a connection.
 func isHello(r chtest.Request) bool {
-	return strings.HasPrefix(strings.TrimSpace(r.SQL), "SELECT displayName(), version(), revision(), timezone()")
+	return strings.HasPrefix(strings.TrimSpace(r.SQL), "SELECT displayName(), version(), revision(), ")
 }
 
 // countingResolver answers every lookup with one address and counts the calls.
