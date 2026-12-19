@@ -11,7 +11,7 @@ import (
 // used by concurrent callers. Only expose operations that honor the transaction.
 func (db DB) BindTx(tx *sql.Tx) sqlconnect.Tx {
 	db.tx = tx
-	return &db
+	return struct{ sqlconnect.Tx }{&db}
 }
 
 func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {

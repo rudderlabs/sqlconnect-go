@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -50,5 +52,9 @@ func (db *DB) RunTransaction(ctx context.Context, lock, statement time.Duration,
 	if err = fn(db.BindTx(tx)); err != nil {
 		return err
 	}
-	return tx.Commit()
+	// database/sql may already have rolled back a canceled transaction.
+	if err = tx.Commit(); errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }

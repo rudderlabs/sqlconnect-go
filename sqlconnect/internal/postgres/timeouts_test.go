@@ -85,6 +85,23 @@ func TestPostgresTimeouts(t *testing.T) {
 	require.Equal(t, "5s", st)
 	require.Equal(t, "0", lt)
 	require.NoError(t, ctx.Err())
+	t.Run("callback cannot escape to the pool", func(t *testing.T) {
+		require.NoError(t, check(time.Second, func(tx sqlconnect.Tx) error {
+			_, poolVisible := tx.(sqlconnect.DB)
+			require.False(t, poolVisible)
+			return nil
+		}))
+	})
+	t.Run("cancellation before commit", func(t *testing.T) {
+		parent, stop := context.WithCancel(ctx)
+		defer stop()
+		err := sqlconnect.InTransaction(parent, db, func(sqlconnect.Tx) error {
+			stop()
+			require.Eventually(t, func() bool { return db.Stats().InUse == 0 }, time.Second, time.Millisecond)
+			return nil
+		})
+		require.ErrorIs(t, err, context.Canceled)
+	})
 }
 
 func TestTimeoutValidation(t *testing.T) {

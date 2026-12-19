@@ -11,7 +11,11 @@ import (
 // Tx runs SQL and table operations on the same transaction. Consume all rows
 // before returning from the callback. InTransaction owns commit and rollback.
 type Tx interface {
-	TableAdmin
+	DropTable(context.Context, RelationRef) error
+	TableExists(context.Context, RelationRef) (bool, error)
+	ListColumns(context.Context, RelationRef) ([]ColumnRef, error)
+	CountTableRows(context.Context, RelationRef) (int, error)
+	GetRowCountForQuery(context.Context, string, ...any) (int, error)
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
