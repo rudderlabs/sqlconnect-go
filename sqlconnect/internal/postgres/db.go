@@ -18,6 +18,10 @@ const (
 
 // NewDB creates a new postgres db client
 func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
+	return newDB(credentialsJSON, sqlconnect.PostgresTimeouts{})
+}
+
+func newDB(credentialsJSON json.RawMessage, limits sqlconnect.PostgresTimeouts) (*DB, error) {
 	var config Config
 	err := config.Parse(credentialsJSON)
 	if err != nil {
@@ -39,7 +43,7 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 	// Open through a pq connector with a guarded dialer so the dialled IP is
 	// checked against the egress policy. When a tunnel is active the driver
 	// dials the local tunnel endpoint (loopback), so loopback is allowed then.
-	connector, err := pq.NewConnector(config.ConnectionString())
+	connector, err := pq.NewConnector(config.connectionString(limits))
 	if err != nil {
 		return nil, err
 	}
@@ -58,8 +62,8 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 }
 
 func init() {
-	sqlconnect.RegisterDBFactory(DatabaseType, func(credentialsJSON json.RawMessage) (sqlconnect.DB, error) {
-		return NewDB(credentialsJSON)
+	sqlconnect.RegisterDBFactoryWithOptions(DatabaseType, func(credentialsJSON json.RawMessage, opts sqlconnect.DBFactoryOptions) (sqlconnect.DB, error) {
+		return newDB(credentialsJSON, opts.PostgresTimeouts())
 	})
 }
 

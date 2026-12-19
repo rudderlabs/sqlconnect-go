@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"golang.org/x/oauth2"
 )
@@ -48,6 +49,32 @@ type DBOption interface {
 
 type dbOptions struct {
 	bigQueryTokenSource oauth2.TokenSource
+	postgresTimeouts    PostgresTimeouts
+}
+
+// PostgresTimeouts applies to every connection opened by a Postgres pool.
+// Zero leaves the corresponding server or driver setting unchanged.
+type PostgresTimeouts struct {
+	Connect, Lock, Statement time.Duration
+}
+
+// WithPostgresTimeouts sets session limits without adding them to stored credentials.
+func WithPostgresTimeouts(t PostgresTimeouts) DBOption { return t }
+
+func (t PostgresTimeouts) apply(name string, opts *dbOptions) error {
+	if name != "postgres" {
+		return fmt.Errorf("postgres timeouts are not supported for %s", name)
+	}
+	if t.Connect < 0 || t.Connect%time.Second != 0 {
+		return errors.New("postgres connect timeout must be a non-negative whole number of seconds")
+	}
+	for _, d := range []time.Duration{t.Lock, t.Statement} {
+		if d < 0 || d%time.Millisecond != 0 || d.Milliseconds() > 2147483647 {
+			return errors.New("postgres lock and statement timeouts must be whole milliseconds in [0, 2147483647]")
+		}
+	}
+	opts.postgresTimeouts = t
+	return nil
 }
 
 type withBigQueryTokenSource struct {
@@ -79,9 +106,10 @@ func WithBigQueryTokenSource(tokenSource oauth2.TokenSource) DBOption {
 type DBFactory func(credentialsJSON json.RawMessage) (DB, error)
 
 // DBFactoryOptions contains options for database factories that support them.
-type DBFactoryOptions struct {
-	bigQueryTokenSource oauth2.TokenSource
-}
+type DBFactoryOptions dbOptions
+
+// PostgresTimeouts returns the session limits supplied by the caller.
+func (o DBFactoryOptions) PostgresTimeouts() PostgresTimeouts { return o.postgresTimeouts }
 
 // BigQueryTokenSource returns the caller-supplied token source for BigQuery, if any.
 func (o DBFactoryOptions) BigQueryTokenSource() oauth2.TokenSource {
