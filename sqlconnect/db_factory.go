@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"golang.org/x/oauth2"
 )
@@ -48,6 +49,21 @@ type DBOption interface {
 
 type dbOptions struct {
 	bigQueryTokenSource oauth2.TokenSource
+	connectTimeout      time.Duration
+}
+
+// WithConnectTimeout bounds connection establishment. Currently supported by
+// Postgres, in whole seconds. Zero retains the driver default.
+func WithConnectTimeout(d time.Duration) DBOption { return connectTimeout(d) }
+
+type connectTimeout time.Duration
+
+func (d connectTimeout) apply(name string, opts *dbOptions) error {
+	if name != "postgres" {
+		return fmt.Errorf("connect timeout not supported for %s: %w", name, ErrNotSupported)
+	}
+	opts.connectTimeout = time.Duration(d)
+	return nil
 }
 
 type withBigQueryTokenSource struct {
@@ -79,9 +95,10 @@ func WithBigQueryTokenSource(tokenSource oauth2.TokenSource) DBOption {
 type DBFactory func(credentialsJSON json.RawMessage) (DB, error)
 
 // DBFactoryOptions contains options for database factories that support them.
-type DBFactoryOptions struct {
-	bigQueryTokenSource oauth2.TokenSource
-}
+type DBFactoryOptions dbOptions
+
+// ConnectTimeout returns the caller's connection budget.
+func (o DBFactoryOptions) ConnectTimeout() time.Duration { return o.connectTimeout }
 
 // BigQueryTokenSource returns the caller-supplied token source for BigQuery, if any.
 func (o DBFactoryOptions) BigQueryTokenSource() oauth2.TokenSource {

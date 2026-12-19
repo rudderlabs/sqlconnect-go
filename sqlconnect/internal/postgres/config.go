@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
+	"time"
 
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/sshtunnel"
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/util"
@@ -26,6 +28,10 @@ type Config struct {
 }
 
 func (c Config) ConnectionString() string {
+	return c.connectionString(0)
+}
+
+func (c Config) connectionString(connectTimeout time.Duration) string {
 	if c.Port == 0 {
 		c.Port = 5432
 	}
@@ -41,6 +47,9 @@ func (c Config) ConnectionString() string {
 	}
 	values := dsn.Query()
 	values.Set("sslmode", sslMode)
+	if connectTimeout > 0 {
+		values.Set("connect_timeout", strconv.FormatInt(int64(connectTimeout/time.Second), 10))
+	}
 	dsn.RawQuery = values.Encode()
 	return dsn.String()
 }
