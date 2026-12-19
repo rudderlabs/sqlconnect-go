@@ -18,13 +18,6 @@ func TestConnectionTimeoutParameters(t *testing.T) {
 	require.Equal(t, url.Values{"sslmode": {"require"}, "connect_timeout": {"3"}}, bounded.Query())
 }
 
-func TestConnectTimeoutValidation(t *testing.T) {
-	for _, d := range []time.Duration{-time.Second, time.Millisecond} {
-		_, err := newDB(nil, d)
-		require.ErrorContains(t, err, "connect timeout")
-	}
-}
-
 func TestTimeoutBoundary(t *testing.T) {
 	require.NoError(t, validateTimeout("lock_timeout", maxTimeout))
 	require.Error(t, validateTimeout("statement_timeout", maxTimeout+time.Millisecond))

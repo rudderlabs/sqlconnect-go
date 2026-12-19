@@ -70,6 +70,9 @@ func TestPostgresTimeouts(t *testing.T) {
 		var e *pq.Error
 		require.ErrorAs(t, err, &e)
 		require.Equal(t, "55P03", string(e.Code))
+		var restored string
+		require.NoError(t, db.QueryRowContext(ctx, "SHOW lock_timeout").Scan(&restored))
+		require.Equal(t, "0", restored)
 	}
 	err = check(200*time.Millisecond, func(tx sqlconnect.Tx) error {
 		_, err := tx.ExecContext(ctx, "CREATE TABLE slow AS SELECT 1 AS id FROM pg_sleep(2)")
@@ -105,6 +108,12 @@ func TestPostgresTimeouts(t *testing.T) {
 }
 
 func TestTimeoutValidation(t *testing.T) {
+	var missing *postgres.DB
+	require.ErrorIs(t, sqlconnect.InTransaction(t.Context(), missing, func(sqlconnect.Tx) error { return nil }), sqlconnect.ErrNotSupported)
+	for _, d := range []time.Duration{-time.Second, time.Millisecond} {
+		_, err := sqlconnect.NewDB("postgres", nil, sqlconnect.WithConnectTimeout(d))
+		require.ErrorContains(t, err, "connect timeout")
+	}
 	db, err := sqlconnect.NewDB("postgres", []byte(`{"host":"127.0.0.1","skipHostValidation":true}`))
 	require.NoError(t, err)
 	defer db.Close()

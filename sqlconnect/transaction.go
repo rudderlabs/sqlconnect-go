@@ -40,7 +40,7 @@ func InTransaction(ctx context.Context, db DB, fn func(Tx) error, opts ...TxOpti
 	runner, ok := db.(interface {
 		RunTransaction(context.Context, time.Duration, time.Duration, func(Tx) error) error
 	})
-	if !ok {
+	if !ok || isNil(runner) {
 		return fmt.Errorf("transaction limits: %w", ErrNotSupported)
 	}
 	if fn == nil {
