@@ -72,8 +72,6 @@ func TestBigQueryRetryTwoPageIteration(t *testing.T) {
 				},
 			}
 		case http.MethodGet:
-			require.Equal(t, "/projects/test-project/queries/job-1", r.URL.Path)
-			require.Equal(t, "token-2", r.URL.Query().Get("pageToken"))
 			return response{
 				status: http.StatusOK,
 				body: map[string]any{
@@ -115,6 +113,7 @@ func TestBigQueryRetryTwoPageIteration(t *testing.T) {
 	require.Len(t, snapshot, 2, "expected sync query + one page fetch")
 	require.Equal(t, "/projects/test-project/queries", snapshot[0].path)
 	require.Equal(t, "/projects/test-project/queries/job-1", snapshot[1].path)
+	require.Equal(t, "token-2", snapshot[1].pageToken)
 }
 
 func TestBigQueryRetryTableUpdateWithTimeout(t *testing.T) {
@@ -229,7 +228,7 @@ func TestBigQueryRetryResultWaiting(t *testing.T) {
 			gets++
 		}
 	}
-	require.GreaterOrEqual(t, posts, 1, "query is resubmitted when result waiting fails")
+	require.Greater(t, posts, 1, "query is resubmitted when result waiting fails")
 	require.GreaterOrEqual(t, gets, 3, "result waiting retries retryable errors")
 }
 
@@ -255,7 +254,7 @@ func TestBigQueryRetryTableUpdateWithoutTimeout(t *testing.T) {
 	server.start()
 	defer server.Close()
 
-	// No maxRetryDuration: retries are still active, bounded only by ctx.
+	// No maxRetryDuration: the default retry attempt cap applies.
 	connector := NewConnector("test-project",
 		option.WithEndpoint(server.URL),
 		option.WithoutAuthentication(),

@@ -14,11 +14,12 @@ type Config struct {
 
 	UseLegacyMappings bool `json:"useLegacyMappings"`
 
-	// MaxRetryDuration limits total time spent retrying retryable BigQuery
-	// errors such as table-update rate limits. The deadline is opt-in: when
-	// omitted, retries are still performed but are bounded only by the caller's
-	// context. Accepts Go durations ("10m", "30s") or legacy positive whole
-	// seconds ("30").
+	// MaxRetryDuration sets a deadline for each statement, including submission,
+	// retries, waiting for the job, and reading results. The deadline stops the
+	// client from waiting. The BigQuery job may still finish. Accepts Go
+	// durations ("10m", "30s") or legacy whole seconds ("30"). If omitted or
+	// zero, the caller's context controls the statement deadline and the driver
+	// caps retry attempts.
 	MaxRetryDuration *string `json:"maxRetryDuration,omitempty"`
 
 	// maxRetryDuration holds the parsed MaxRetryDuration after Parse.
@@ -27,6 +28,8 @@ type Config struct {
 
 // Parse parses the given JSON into the config
 func (c *Config) Parse(configJSON json.RawMessage) error {
+	c.MaxRetryDuration = nil
+	c.maxRetryDuration = nil
 	if err := json.Unmarshal(configJSON, c); err != nil {
 		return err
 	}
@@ -35,7 +38,9 @@ func (c *Config) Parse(configJSON json.RawMessage) error {
 		if err != nil {
 			return fmt.Errorf("invalid maxRetryDuration: %w", err)
 		}
-		c.maxRetryDuration = &d
+		if d > 0 {
+			c.maxRetryDuration = &d
+		}
 	}
 	if err := validateServiceAccountJSON([]byte(c.CredentialsJSON)); err != nil {
 		return fmt.Errorf("validating bigquery credentials: %w", err)
@@ -43,13 +48,13 @@ func (c *Config) Parse(configJSON json.RawMessage) error {
 	return nil
 }
 
-// maxRetryDuration returns the parsed retry duration, or nil when none is configured.
+// getMaxRetryDuration returns the statement deadline duration, or nil when none is configured.
 // It is populated by Parse; direct Config construction leaves it nil.
 func (c *Config) getMaxRetryDuration() *time.Duration {
 	return c.maxRetryDuration
 }
 
-// parseMaxRetryDuration accepts Go durations and legacy positive whole seconds.
+// parseMaxRetryDuration accepts non-negative Go durations and legacy whole seconds.
 func parseMaxRetryDuration(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -57,15 +62,15 @@ func parseMaxRetryDuration(s string) (time.Duration, error) {
 	}
 	// Unit-bearing Go duration, e.g. "10m" or "30s".
 	if d, err := time.ParseDuration(s); err == nil {
-		if d <= 0 {
-			return 0, fmt.Errorf("maxRetryDuration must be positive, got %v", d)
+		if d < 0 {
+			return 0, fmt.Errorf("maxRetryDuration must be non-negative, got %v", d)
 		}
 		return d, nil
 	}
-	// Legacy positive whole seconds forwarded by the Sources integration.
+	// Legacy whole seconds forwarded by the Sources integration.
 	if secs, err := strconv.ParseInt(s, 10, 64); err == nil {
-		if secs <= 0 {
-			return 0, fmt.Errorf("maxRetryDuration must be a positive number of seconds, got %d", secs)
+		if secs < 0 {
+			return 0, fmt.Errorf("maxRetryDuration must be a non-negative number of seconds, got %d", secs)
 		}
 		// Parse with an explicit unit so an overflow is rejected by the
 		// standard library instead of silently wrapping.
@@ -75,5 +80,5 @@ func parseMaxRetryDuration(s string) (time.Duration, error) {
 		}
 		return d, nil
 	}
-	return 0, fmt.Errorf("maxRetryDuration %q is not a valid duration; expected a positive Go duration (e.g. \"10m\", \"30s\") or a positive number of seconds", s)
+	return 0, fmt.Errorf("maxRetryDuration %q is not a valid duration, expected a Go duration (e.g. \"10m\", \"30s\") or a non-negative whole number of seconds", s)
 }

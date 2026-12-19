@@ -93,11 +93,14 @@ func (statement *bigQueryStatement) QueryContext(ctx context.Context, args []dri
 	return rows, nil
 }
 
-// executeWithRetry runs fn, retrying retryable errors.  The deadline is
-// opt-in: when maxRetryDuration is configured the statement context carries
-// that timeout, otherwise retries are bounded only by the caller's context.
+// executeWithRetry uses the default attempt cap unless the statement has an
+// explicit maxRetryDuration. A caller deadline still applies in either case.
 func (statement *bigQueryStatement) executeWithRetry(ctx context.Context, fn func() error) error {
-	return ExecuteWithRetry(ctx, DefaultRetryOptions(), fn)
+	opts := DefaultRetryOptions()
+	if config := statement.connection.retryConfig; config != nil && config.MaxRetryDuration != nil {
+		opts.MaxAttempts = 0
+	}
+	return ExecuteWithRetry(ctx, opts, fn)
 }
 
 func (statement bigQueryStatement) Exec(args []driver.Value) (driver.Result, error) {

@@ -102,7 +102,11 @@ func TestBigQueryConfiguredStatementDeadline(t *testing.T) {
 			requests := server.snapshot()
 			require.Contains(t, requests, requestLog{method: http.MethodPost, path: queryPath})
 			if test.wantResults {
-				require.Contains(t, requests, requestLog{method: http.MethodGet, path: resultPath})
+				expected := requestLog{method: http.MethodGet, path: resultPath}
+				if test.readPages {
+					expected.pageToken = "page-2"
+				}
+				require.Contains(t, requests, expected)
 			}
 
 			server.setHandler(func(*http.Request) response {

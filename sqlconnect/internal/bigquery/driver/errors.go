@@ -2,8 +2,10 @@ package driver
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 
+	"cloud.google.com/go/bigquery"
 	"google.golang.org/api/googleapi"
 )
 
@@ -11,73 +13,41 @@ import (
 // the machine-readable reason codes returned in googleapi.ErrorItem.Reason.
 const (
 	ReasonRateLimitExceeded    = "rateLimitExceeded"
-	ReasonQuotaExceeded        = "quotaExceeded"
 	ReasonInvalidQuery         = "invalidQuery"
 	ReasonJobRateLimitExceeded = "jobRateLimitExceeded"
 )
 
-// rateLimitPatterns contains message patterns that indicate rate limit errors
-// even when the reason code is "invalidQuery". BigQuery reports table metadata
-// rate limits as HTTP 400 + invalidQuery rather than HTTP 429 +
-// rateLimitExceeded, so the message must also be inspected.
-var rateLimitPatterns = []string{
-	"too many table update operations",
-	"too many dml statements",
-	"exceeded rate limits",
-	"quota exceeded",
-	"rate limit exceeded",
-}
-
-// IsBigQueryRateLimitError reports whether err is a BigQuery rate limit error
-// that should be retried. It uses typed googleapi.Error fields where available
-// and falls back to message patterns only for errors that are not googleapi
-// errors (e.g. wrapped errors from a test double).
+// IsBigQueryRateLimitError reports whether BigQuery identified a transient
+// rate limit in an API response or a job status.
 func IsBigQueryRateLimitError(err error) bool {
-	if err == nil {
+	if apiErr, ok := errors.AsType[*googleapi.Error](err); ok {
+		if len(apiErr.Errors) == 0 {
+			return false
+		}
+		// The first reason is also the one the BigQuery SDK uses for retries.
+		item := apiErr.Errors[0]
+		switch apiErr.Code {
+		case http.StatusForbidden, http.StatusTooManyRequests:
+			return isTransientRateLimit(item.Reason)
+		case http.StatusBadRequest:
+			return item.Reason == ReasonInvalidQuery && isTableUpdateRateLimit(item.Message)
+		}
 		return false
 	}
-
-	gErr, ok := errors.AsType[*googleapi.Error](err)
-	if !ok {
-		// Not a googleapi.Error: last-resort message check for wrapped errors.
-		return containsRateLimitPattern(err.Error())
+	if jobErr, ok := errors.AsType[*bigquery.Error](err); ok {
+		return isTransientRateLimit(jobErr.Reason) ||
+			(jobErr.Reason == ReasonInvalidQuery && isTableUpdateRateLimit(jobErr.Message))
 	}
-
-	// Standard rate limit responses.
-	if gErr.Code == 403 || gErr.Code == 429 {
-		for _, item := range gErr.Errors {
-			if item.Reason == ReasonRateLimitExceeded ||
-				item.Reason == ReasonQuotaExceeded ||
-				item.Reason == ReasonJobRateLimitExceeded {
-				return true
-			}
-		}
-		if gErr.Code == 429 {
-			return true
-		}
-	}
-
-	// BigQuery's HTTP 400 rate limit quirk: table metadata rate limits.
-	if gErr.Code == 400 {
-		for _, item := range gErr.Errors {
-			if item.Reason == ReasonInvalidQuery && containsRateLimitPattern(item.Message) {
-				return true
-			}
-		}
-		if containsRateLimitPattern(gErr.Message) {
-			return true
-		}
-	}
-
 	return false
 }
 
-func containsRateLimitPattern(msg string) bool {
-	msgLower := strings.ToLower(msg)
-	for _, pattern := range rateLimitPatterns {
-		if strings.Contains(msgLower, pattern) {
-			return true
-		}
-	}
-	return false
+func isTransientRateLimit(reason string) bool {
+	return reason == ReasonRateLimitExceeded || reason == ReasonJobRateLimitExceeded
+}
+
+func isTableUpdateRateLimit(message string) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	message = strings.TrimSpace(strings.TrimPrefix(message, "exceeded rate limits:"))
+	return strings.HasPrefix(message, "too many table update operations") ||
+		strings.HasPrefix(message, "too many dml statements")
 }

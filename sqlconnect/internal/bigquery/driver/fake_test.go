@@ -16,8 +16,9 @@ type bqServer struct {
 }
 
 type requestLog struct {
-	method string
-	path   string
+	method    string
+	path      string
+	pageToken string
 }
 
 type response struct {
@@ -45,7 +46,7 @@ func (s *bqServer) setHandler(h func(r *http.Request) response) {
 
 func (s *bqServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	s.requests = append(s.requests, requestLog{method: r.Method, path: r.URL.Path})
+	s.requests = append(s.requests, requestLog{method: r.Method, path: r.URL.Path, pageToken: r.URL.Query().Get("pageToken")})
 	handler := s.handler
 	s.mu.Unlock()
 
