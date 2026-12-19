@@ -3,6 +3,8 @@ package postgres
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/lib/pq" // postgres driver
 
@@ -18,10 +20,13 @@ const (
 
 // NewDB creates a new postgres db client
 func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
-	return newDB(credentialsJSON, sqlconnect.PostgresTimeouts{})
+	return newDB(credentialsJSON, 0)
 }
 
-func newDB(credentialsJSON json.RawMessage, limits sqlconnect.PostgresTimeouts) (*DB, error) {
+func newDB(credentialsJSON json.RawMessage, connectTimeout time.Duration) (*DB, error) {
+	if connectTimeout < 0 || connectTimeout%time.Second != 0 {
+		return nil, errors.New("postgres connect timeout must be a non-negative whole number of seconds")
+	}
 	var config Config
 	err := config.Parse(credentialsJSON)
 	if err != nil {
@@ -43,7 +48,7 @@ func newDB(credentialsJSON json.RawMessage, limits sqlconnect.PostgresTimeouts) 
 	// Open through a pq connector with a guarded dialer so the dialled IP is
 	// checked against the egress policy. When a tunnel is active the driver
 	// dials the local tunnel endpoint (loopback), so loopback is allowed then.
-	connector, err := pq.NewConnector(config.connectionString(limits))
+	connector, err := pq.NewConnector(config.connectionString(connectTimeout))
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +68,7 @@ func newDB(credentialsJSON json.RawMessage, limits sqlconnect.PostgresTimeouts) 
 
 func init() {
 	sqlconnect.RegisterDBFactoryWithOptions(DatabaseType, func(credentialsJSON json.RawMessage, opts sqlconnect.DBFactoryOptions) (sqlconnect.DB, error) {
-		return newDB(credentialsJSON, opts.PostgresTimeouts())
+		return newDB(credentialsJSON, opts.ConnectTimeout())
 	})
 }
 

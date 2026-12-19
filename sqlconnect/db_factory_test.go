@@ -12,19 +12,9 @@ import (
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 )
 
-func TestPostgresTimeoutValidation(t *testing.T) {
-	for _, limits := range []sqlconnect.PostgresTimeouts{
-		{Connect: -time.Second},
-		{Connect: time.Millisecond},
-		{Lock: -time.Millisecond},
-		{Statement: time.Microsecond},
-		{Statement: 25 * 24 * time.Hour},
-	} {
-		_, err := sqlconnect.NewDB("postgres", nil, sqlconnect.WithPostgresTimeouts(limits))
-		require.ErrorContains(t, err, "timeout")
-	}
-	_, err := sqlconnect.NewDB("redshift", nil, sqlconnect.WithPostgresTimeouts(sqlconnect.PostgresTimeouts{Lock: time.Second}))
-	require.ErrorContains(t, err, "not supported for redshift")
+func TestConnectTimeoutUnsupported(t *testing.T) {
+	_, err := sqlconnect.NewDB("redshift", nil, sqlconnect.WithConnectTimeout(time.Second))
+	require.ErrorContains(t, err, "not supported")
 }
 
 func TestNewDB(t *testing.T) {

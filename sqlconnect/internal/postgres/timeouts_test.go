@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -26,30 +27,72 @@ func TestPostgresTimeouts(t *testing.T) {
 	require.NoError(t, err)
 	config, err := json.Marshal(postgres.Config{Host: pg.Host, Port: port, DBName: pg.Database, User: pg.User, Password: pg.Password, SkipHostValidation: true})
 	require.NoError(t, err)
-	db, err := sqlconnect.NewDB("postgres", config, sqlconnect.WithPostgresTimeouts(sqlconnect.PostgresTimeouts{
-		Connect: 3 * time.Second, Lock: 100 * time.Millisecond, Statement: time.Second,
-	}))
+	db, err := sqlconnect.NewDB("postgres", config, sqlconnect.WithConnectTimeout(3*time.Second))
 	require.NoError(t, err)
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = db.ExecContext(ctx, "CREATE TABLE unload (id integer)")
+	_, err = db.ExecContext(ctx, "SET statement_timeout='5s'; SET lock_timeout=0")
 	require.NoError(t, err)
-	tx, err := pg.DB.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, tx.Rollback()) }()
-	_, err = tx.ExecContext(ctx, "LOCK TABLE unload IN ACCESS SHARE MODE")
-	require.NoError(t, err)
-	db.SetMaxIdleConns(0)
-	for range 2 {
-		err = db.DropTable(ctx, sqlconnect.NewRelationRef("unload", sqlconnect.WithSchema("public")))
-		var pgErr *pq.Error
-		require.ErrorAs(t, err, &pgErr)
-		require.Equal(t, "55P03", string(pgErr.Code))
+	check := func(statement time.Duration, fn func(sqlconnect.Tx) error) error {
+		return sqlconnect.InTransaction(ctx, db, fn, sqlconnect.WithStatementTimeout(statement), sqlconnect.WithLockTimeout(100*time.Millisecond))
 	}
-	_, err = db.ExecContext(ctx, "SELECT pg_sleep(5)")
-	var pgErr *pq.Error
-	require.ErrorAs(t, err, &pgErr)
-	require.Equal(t, "57014", string(pgErr.Code))
+	require.NoError(t, check(2*time.Hour, func(tx sqlconnect.Tx) error {
+		var st, lt string
+		err := tx.QueryRowContext(ctx, "SELECT current_setting('statement_timeout'),current_setting('lock_timeout')").Scan(&st, &lt)
+		require.NoError(t, err)
+		require.Equal(t, "5s", st)
+		require.Equal(t, "100ms", lt)
+		_, err = tx.ExecContext(ctx, "CREATE TABLE unload(id int)")
+		return err
+	}))
+	require.NoError(t, sqlconnect.InTransaction(ctx, db, func(tx sqlconnect.Tx) error {
+		var st, lt string
+		err := tx.QueryRowContext(ctx, "SELECT current_setting('statement_timeout'),current_setting('lock_timeout')").Scan(&st, &lt)
+		require.NoError(t, err)
+		require.Equal(t, "5s", st)
+		require.Equal(t, "1s", lt)
+		cols, err := tx.ListColumns(ctx, sqlconnect.NewRelationRef("unload", sqlconnect.WithSchema("public")))
+		require.NoError(t, err)
+		require.Len(t, cols, 1)
+		return nil
+	}, sqlconnect.WithLockTimeout(time.Second)))
+	lock, err := pg.DB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = lock.Rollback() }()
+	_, err = lock.ExecContext(ctx, "LOCK TABLE unload IN ACCESS SHARE MODE")
+	require.NoError(t, err)
+	ref := sqlconnect.NewRelationRef("unload", sqlconnect.WithSchema("public"))
+	drop := func(tx sqlconnect.Tx) error { return tx.DropTable(ctx, ref) }
+	for range 2 {
+		err = check(time.Second, drop)
+		var e *pq.Error
+		require.ErrorAs(t, err, &e)
+		require.Equal(t, "55P03", string(e.Code))
+	}
+	err = check(200*time.Millisecond, func(tx sqlconnect.Tx) error {
+		_, err := tx.ExecContext(ctx, "CREATE TABLE slow AS SELECT 1 AS id FROM pg_sleep(2)")
+		return err
+	})
+	var e *pq.Error
+	require.ErrorAs(t, err, &e)
+	require.Equal(t, "57014", string(e.Code))
+	require.NoError(t, lock.Rollback())
+	require.NoError(t, check(time.Second, drop))
+	var st, lt string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT current_setting('statement_timeout'),current_setting('lock_timeout')").Scan(&st, &lt))
+	require.Equal(t, "5s", st)
+	require.Equal(t, "0", lt)
 	require.NoError(t, ctx.Err())
+}
+
+func TestTimeoutValidation(t *testing.T) {
+	db, err := sqlconnect.NewDB("postgres", []byte(`{"host":"127.0.0.1","skipHostValidation":true}`))
+	require.NoError(t, err)
+	defer db.Close()
+	for _, opt := range []sqlconnect.TxOption{sqlconnect.WithLockTimeout(-time.Second), sqlconnect.WithStatementTimeout(time.Microsecond), sqlconnect.WithLockTimeout((math.MaxInt32 + 1) * time.Millisecond)} {
+		err = sqlconnect.InTransaction(t.Context(), db, func(sqlconnect.Tx) error { t.Fatal("invalid duration"); return nil }, opt)
+		require.ErrorContains(t, err, "timeout")
+	}
 }

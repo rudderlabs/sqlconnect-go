@@ -162,6 +162,29 @@ for row := range ch {
 }
 ```
 
+### Bound a Postgres operation
+
+Use `WithConnectTimeout` when opening a pool. Apply lock and statement limits
+only to the transaction that needs them. Postgres keeps shorter limits already
+in force. A zero duration leaves the corresponding setting unchanged.
+
+```go
+db, err := sqlconnect.NewDB("postgres", credentials, sqlconnect.WithConnectTimeout(connectTimeout))
+if err != nil {
+    return err
+}
+defer db.Close()
+
+return sqlconnect.InTransaction(ctx, db, func(tx sqlconnect.Tx) error {
+    return tx.DropTable(ctx, ref)
+}, sqlconnect.WithLockTimeout(lockTimeout), sqlconnect.WithStatementTimeout(statementTimeout))
+```
+
+Use the callback's `tx` for all statements and close rows inside the callback.
+Returning an error rolls back the transaction. Other drivers return
+`sqlconnect.ErrNotSupported` for this operation. Connection durations use
+whole seconds. Lock and statement durations use whole milliseconds.
+
 ## Utilities
 
 **SplitStatements**: Splits a string of SQL statements separated with semicolons into individual statements

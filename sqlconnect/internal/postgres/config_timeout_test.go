@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 )
 
 func TestConnectionTimeoutParameters(t *testing.T) {
@@ -15,7 +13,19 @@ func TestConnectionTimeoutParameters(t *testing.T) {
 	original, err := url.Parse(cfg.ConnectionString())
 	require.NoError(t, err)
 	require.Equal(t, url.Values{"sslmode": {"require"}}, original.Query())
-	bounded, err := url.Parse(cfg.connectionString(sqlconnect.PostgresTimeouts{Connect: 3 * time.Second, Lock: 1500 * time.Millisecond, Statement: 2 * time.Hour}))
+	bounded, err := url.Parse(cfg.connectionString(3 * time.Second))
 	require.NoError(t, err)
-	require.Equal(t, url.Values{"sslmode": {"require"}, "connect_timeout": {"3"}, "lock_timeout": {"1500"}, "statement_timeout": {"7200000"}}, bounded.Query())
+	require.Equal(t, url.Values{"sslmode": {"require"}, "connect_timeout": {"3"}}, bounded.Query())
+}
+
+func TestConnectTimeoutValidation(t *testing.T) {
+	for _, d := range []time.Duration{-time.Second, time.Millisecond} {
+		_, err := newDB(nil, d)
+		require.ErrorContains(t, err, "connect timeout")
+	}
+}
+
+func TestTimeoutBoundary(t *testing.T) {
+	require.NoError(t, validateTimeout("lock_timeout", maxTimeout))
+	require.Error(t, validateTimeout("statement_timeout", maxTimeout+time.Millisecond))
 }

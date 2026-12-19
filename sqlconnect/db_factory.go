@@ -49,31 +49,20 @@ type DBOption interface {
 
 type dbOptions struct {
 	bigQueryTokenSource oauth2.TokenSource
-	postgresTimeouts    PostgresTimeouts
+	connectTimeout      time.Duration
 }
 
-// PostgresTimeouts applies to every connection opened by a Postgres pool.
-// Zero leaves the corresponding server or driver setting unchanged.
-type PostgresTimeouts struct {
-	Connect, Lock, Statement time.Duration
-}
+// WithConnectTimeout bounds connection establishment. Currently supported by
+// Postgres, in whole seconds. Zero retains the driver default.
+func WithConnectTimeout(d time.Duration) DBOption { return connectTimeout(d) }
 
-// WithPostgresTimeouts sets session limits without adding them to stored credentials.
-func WithPostgresTimeouts(t PostgresTimeouts) DBOption { return t }
+type connectTimeout time.Duration
 
-func (t PostgresTimeouts) apply(name string, opts *dbOptions) error {
+func (d connectTimeout) apply(name string, opts *dbOptions) error {
 	if name != "postgres" {
-		return fmt.Errorf("postgres timeouts are not supported for %s", name)
+		return fmt.Errorf("connect timeout not supported for %s: %w", name, ErrNotSupported)
 	}
-	if t.Connect < 0 || t.Connect%time.Second != 0 {
-		return errors.New("postgres connect timeout must be a non-negative whole number of seconds")
-	}
-	for _, d := range []time.Duration{t.Lock, t.Statement} {
-		if d < 0 || d%time.Millisecond != 0 || d.Milliseconds() > 2147483647 {
-			return errors.New("postgres lock and statement timeouts must be whole milliseconds in [0, 2147483647]")
-		}
-	}
-	opts.postgresTimeouts = t
+	opts.connectTimeout = time.Duration(d)
 	return nil
 }
 
@@ -108,8 +97,8 @@ type DBFactory func(credentialsJSON json.RawMessage) (DB, error)
 // DBFactoryOptions contains options for database factories that support them.
 type DBFactoryOptions dbOptions
 
-// PostgresTimeouts returns the session limits supplied by the caller.
-func (o DBFactoryOptions) PostgresTimeouts() PostgresTimeouts { return o.postgresTimeouts }
+// ConnectTimeout returns the caller's connection budget.
+func (o DBFactoryOptions) ConnectTimeout() time.Duration { return o.connectTimeout }
 
 // BigQueryTokenSource returns the caller-supplied token source for BigQuery, if any.
 func (o DBFactoryOptions) BigQueryTokenSource() oauth2.TokenSource {
