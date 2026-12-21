@@ -2,13 +2,16 @@ package postgres_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"math"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 	"github.com/ory/dockertest/v3"
 	"github.com/stretchr/testify/require"
 
@@ -27,6 +30,21 @@ func TestPostgresTimeouts(t *testing.T) {
 	require.NoError(t, err)
 	config, err := json.Marshal(postgres.Config{Host: pg.Host, Port: port, DBName: pg.Database, User: pg.User, Password: pg.Password, SkipHostValidation: true})
 	require.NoError(t, err)
+	t.Run("default and zero timeout preserve raw pq connections", func(t *testing.T) {
+		for _, opts := range [][]sqlconnect.DBOption{nil, {sqlconnect.WithConnectTimeout(0)}} {
+			plain, err := sqlconnect.NewDB(postgres.DatabaseType, config, opts...)
+			require.NoError(t, err)
+			defer plain.Close()
+			conn, err := plain.Conn(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, conn.Raw(func(raw any) error {
+				// NoticeHandler accepts only a native pq connection.
+				require.Nil(t, pq.NoticeHandler(raw.(driver.Conn)))
+				return nil
+			}))
+			require.NoError(t, conn.Close())
+		}
+	})
 	db, err := sqlconnect.NewDB("postgres", config, sqlconnect.WithConnectTimeout(3*time.Second))
 	require.NoError(t, err)
 	defer db.Close()
@@ -69,7 +87,7 @@ func TestPostgresTimeouts(t *testing.T) {
 		err = check(time.Second, drop)
 		var e *pq.Error
 		require.ErrorAs(t, err, &e)
-		require.Equal(t, "55P03", string(e.Code))
+		require.Equal(t, pqerror.LockNotAvailable, e.Code)
 		var restored string
 		require.NoError(t, db.QueryRowContext(ctx, "SHOW lock_timeout").Scan(&restored))
 		require.Equal(t, "0", restored)
@@ -80,7 +98,7 @@ func TestPostgresTimeouts(t *testing.T) {
 	})
 	var e *pq.Error
 	require.ErrorAs(t, err, &e)
-	require.Equal(t, "57014", string(e.Code))
+	require.Equal(t, pqerror.QueryCanceled, e.Code)
 	require.NoError(t, lock.Rollback())
 	require.NoError(t, check(time.Second, drop))
 	var st, lt string
@@ -88,6 +106,29 @@ func TestPostgresTimeouts(t *testing.T) {
 	require.Equal(t, "5s", st)
 	require.Equal(t, "0", lt)
 	require.NoError(t, ctx.Err())
+	t.Run("server reports an uncertain outcome at commit", func(t *testing.T) {
+		_, err := db.ExecContext(ctx, `
+			CREATE TEMP TABLE outcomes(code text);
+			CREATE FUNCTION pg_temp.report_outcome() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+			  RAISE EXCEPTION USING ERRCODE = NEW.code;
+			END $$;
+			CREATE CONSTRAINT TRIGGER report_outcome AFTER INSERT ON outcomes
+			  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.report_outcome()`)
+		require.NoError(t, err)
+		for _, code := range []pqerror.Code{pqerror.TransactionResolutionUnknown, pqerror.TRStatementCompletionUnknown} {
+			t.Run(string(code), func(t *testing.T) {
+				err := sqlconnect.InTransaction(ctx, db, func(tx sqlconnect.Tx) error {
+					_, err := tx.ExecContext(ctx, "INSERT INTO outcomes VALUES ($1)", code)
+					return err
+				})
+				e, ok := errors.AsType[*pq.Error](err)
+				require.True(t, ok, "%v", err)
+				require.Equal(t, code, e.Code)
+				require.ErrorIs(t, err, sqlconnect.ErrCommitUnknown)
+			})
+		}
+	})
 	t.Run("callback cannot escape to the pool", func(t *testing.T) {
 		require.NoError(t, check(time.Second, func(tx sqlconnect.Tx) error {
 			_, poolVisible := tx.(sqlconnect.DB)
@@ -117,8 +158,17 @@ func TestTimeoutValidation(t *testing.T) {
 	db, err := sqlconnect.NewDB("postgres", []byte(`{"host":"127.0.0.1","skipHostValidation":true}`))
 	require.NoError(t, err)
 	defer db.Close()
+	neverRun := func(sqlconnect.Tx) error {
+		t.Fatal("invalid transaction reached the callback")
+		return nil
+	}
+	require.ErrorContains(t, sqlconnect.InTransaction(t.Context(), db, nil), "nil transaction callback")
+	require.ErrorContains(t, sqlconnect.InTransaction(t.Context(), db, neverRun, nil), "nil transaction option")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, sqlconnect.InTransaction(canceled, db, neverRun), context.Canceled)
 	for _, opt := range []sqlconnect.TxOption{sqlconnect.WithLockTimeout(-time.Second), sqlconnect.WithStatementTimeout(time.Microsecond), sqlconnect.WithLockTimeout((math.MaxInt32 + 1) * time.Millisecond)} {
-		err = sqlconnect.InTransaction(t.Context(), db, func(sqlconnect.Tx) error { t.Fatal("invalid duration"); return nil }, opt)
+		err = sqlconnect.InTransaction(t.Context(), db, neverRun, opt)
 		require.ErrorContains(t, err, "timeout")
 	}
 }

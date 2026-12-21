@@ -185,6 +185,23 @@ Returning an error rolls back the transaction. Other drivers return
 `sqlconnect.ErrNotSupported` for this operation. Connection durations use
 whole seconds. Lock and statement durations use whole milliseconds.
 
+Give the context passed to `InTransaction` a deadline for the entire operation.
+Server timeouts alone cannot release a client waiting for a lost reply. With
+a positive connection timeout, canceling this context interrupts a connection
+the caller is opening. The pool can open replacement connections in the
+background. Those use the configured startup timeout per connection attempt.
+During a transaction, the driver has one second to
+complete cancellation before socket I/O times out. The pool discards an
+interrupted connection. A shorter context on an individual query does not
+set this socket deadline. The callback must also honor cancellation.
+
+If `errors.Is(err, sqlconnect.ErrCommitUnknown)`, the server may have applied
+the changes. Check the result before repeating non-idempotent work.
+
+A positive connection timeout wraps the underlying driver connection.
+Code using `sql.Conn.Raw` with pq-specific functions such as
+`pq.NoticeHandler` needs a pool with the default or zero connection timeout.
+
 ## Utilities
 
 **SplitStatements**: Splits a string of SQL statements separated with semicolons into individual statements

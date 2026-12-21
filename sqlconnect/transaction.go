@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// ErrCommitUnknown means the server may have committed the changes. Check
+// their effects before repeating a transaction that is not idempotent.
+var ErrCommitUnknown = errors.New("commit outcome unknown")
+
 // Tx runs SQL and table operations on the same transaction. Consume all rows
 // before returning from the callback. InTransaction owns commit and rollback.
 type Tx interface {
@@ -34,8 +38,10 @@ func WithLockTimeout(d time.Duration) TxOption { return func(o *txOptions) { o.l
 // WithStatementTimeout caps each statement. Zero leaves the server setting alone.
 func WithStatementTimeout(d time.Duration) TxOption { return func(o *txOptions) { o.statement = d } }
 
-// InTransaction runs fn on a transaction with local limits. Currently only
-// Postgres supports this operation. Earlier caller deadlines remain in force.
+// InTransaction runs fn at most once on a Postgres transaction with local limits.
+// To bound reads from an unresponsive peer, give ctx a deadline and open
+// the pool with a positive WithConnectTimeout. Check for ErrCommitUnknown
+// before deciding whether it is safe to repeat the work.
 func InTransaction(ctx context.Context, db DB, fn func(Tx) error, opts ...TxOption) error {
 	runner, ok := db.(interface {
 		RunTransaction(context.Context, time.Duration, time.Duration, func(Tx) error) error

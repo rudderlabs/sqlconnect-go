@@ -3,10 +3,14 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/lib/pq"
+	"github.com/lib/pq/pqerror"
 
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 )
@@ -29,7 +33,7 @@ func (db *DB) RunTransaction(ctx context.Context, lock, statement time.Duration,
 	if err := validateTimeout("statement_timeout", statement); err != nil {
 		return err
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(context.WithValue(ctx, transactionKey{}, true), nil)
 	if err != nil {
 		return err
 	}
@@ -46,15 +50,30 @@ func (db *DB) RunTransaction(ctx context.Context, lock, statement time.Duration,
               AND CASE WHEN name IN ('lock_timeout', 'statement_timeout')
                        THEN setting::int = 0 OR requested.ms < setting::int END`, lock.Milliseconds(), statement.Milliseconds())
 		if err != nil {
-			return fmt.Errorf("applying transaction timeouts: %w", err)
+			return fmt.Errorf("applying transaction timeouts: %w", interruptedIO(ctx, err))
 		}
 	}
-	if err = fn(db.BindTx(tx)); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if err = fn(db.BindTx(tx)); err != nil {
+		return interruptedIO(ctx, err)
 	}
 	// database/sql may already have rolled back a canceled transaction.
 	if err = tx.Commit(); errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return err
+	if err == nil || errors.Is(err, ctx.Err()) || errors.Is(err, pq.ErrInFailedTransaction) {
+		return err
+	}
+	if rejected, ok := errors.AsType[*pq.Error](err); ok && !rejected.Fatal() &&
+		rejected.Code != pqerror.TransactionResolutionUnknown && rejected.Code != pqerror.TRStatementCompletionUnknown {
+		return err
+	}
+	// pq translates an EOF during COMMIT into ErrBadConn. Replaying the
+	// transaction on a new connection at that point can duplicate writes.
+	if errors.Is(err, driver.ErrBadConn) {
+		return sqlconnect.ErrCommitUnknown
+	}
+	return fmt.Errorf("%w: %w", sqlconnect.ErrCommitUnknown, err)
 }

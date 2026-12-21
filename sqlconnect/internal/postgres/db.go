@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"time"
@@ -52,8 +53,16 @@ func newDB(credentialsJSON json.RawMessage, connectTimeout time.Duration) (*DB, 
 	if err != nil {
 		return nil, err
 	}
-	connector.Dialer(util.NewGuardedDialer(config.SkipHostValidation || config.TunnelInfo != nil))
-	db := sql.OpenDB(connector)
+	dialer := util.NewGuardedDialer(config.SkipHostValidation || config.TunnelInfo != nil)
+	var pool driver.Connector = connector
+	if connectTimeout > 0 {
+		guard := &sessionConnector{connector, dialer}
+		connector.Dialer(guard)
+		pool = guard
+	} else {
+		connector.Dialer(dialer)
+	}
+	db := sql.OpenDB(pool)
 
 	return &DB{
 		DB: base.NewDB(

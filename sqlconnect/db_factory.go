@@ -52,8 +52,9 @@ type dbOptions struct {
 	connectTimeout      time.Duration
 }
 
-// WithConnectTimeout bounds connection establishment. Currently supported by
-// Postgres, in whole seconds. Zero retains the driver default.
+// WithConnectTimeout bounds Postgres connection startup in whole seconds.
+// A positive timeout wraps the pq connection so InTransaction can interrupt
+// a stalled socket on cancellation. Zero keeps the native driver connection.
 func WithConnectTimeout(d time.Duration) DBOption { return connectTimeout(d) }
 
 type connectTimeout time.Duration
