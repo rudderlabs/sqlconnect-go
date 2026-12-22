@@ -3,6 +3,7 @@ package databricks
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -32,6 +33,9 @@ func newDB(configJson json.RawMessage, dialControl util.DialControl) (*DB, error
 	err := config.Parse(configJson)
 	if err != nil {
 		return nil, err
+	}
+	if dialControl != nil && config.TunnelInfo != nil {
+		return nil, errors.New("dial control is not supported over an ssh tunnel") // the bastion dials the warehouse, out of reach
 	}
 
 	opts := newOpts(

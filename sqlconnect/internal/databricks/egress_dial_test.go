@@ -58,3 +58,11 @@ func TestDialControlRefusesDialedIP(t *testing.T) {
 	defer mu.Unlock()
 	require.Contains(t, seen, "192.0.2.10:443")
 }
+
+func TestDialControlRejectsTunnel(t *testing.T) {
+	_, err := sqlconnect.NewDB("databricks",
+		[]byte(`{"host":"192.0.2.10","port":443,"path":"/sql/1.0/warehouses/x","token":"t","useSSH":true,"sshUser":"u","sshHost":"192.0.2.11","sshPort":"22","sshPrivateKey":"k"}`),
+		sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error { return nil }),
+	)
+	require.ErrorContains(t, err, "not supported over an ssh tunnel")
+}

@@ -97,8 +97,8 @@ func (o withDialControl) apply(name string, opts *dbOptions) error {
 // run on every IP they dial, after the egress policy's (see SetEgressPolicy): a
 // non-nil error refuses the connection and is returned, wrapped, by the call
 // that needed it. It covers queries, redirects, Databricks CloudFetch downloads
-// and OAuth requests, but not connections through an SSH tunnel, whose bastion
-// reaches the warehouse. Nil controls are rejected.
+// and OAuth requests. Nil controls, and Databricks clients with an SSH tunnel,
+// whose bastion dials the warehouse, are rejected.
 func WithDialControl(control func(network, address string, c syscall.RawConn) error) DBOption {
 	return withDialControl{control: control}
 }
