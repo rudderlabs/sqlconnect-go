@@ -4,10 +4,10 @@ GO=go
 LDFLAGS?=-s -w
 
 # go tools versions
-GOLANGCI=github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+GOLANGCI=github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
 gotestsum=gotest.tools/gotestsum@v1.13.0
 gci=github.com/daixiang0/gci@v0.13.7
-gofumpt=mvdan.cc/gofumpt@latest
+gofumpt=mvdan.cc/gofumpt@v0.12.0
 mockgen=go.uber.org/mock/mockgen@v0.6.0
 
 default: lint
