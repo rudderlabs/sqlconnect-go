@@ -2,6 +2,7 @@ package databricks_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -86,6 +87,20 @@ func TestDatabricksDB(t *testing.T) {
 			defer cancel()
 			require.NoError(t, db.PingContext(ctx))
 			require.Positive(t, calls.Load(), "the oauth and query requests should go through the control")
+		})
+
+		t.Run("through a refusing dial control", func(t *testing.T) {
+			configJSON, err := sjson.Set(configJSON, "retryAttempts", 1)
+			require.NoError(t, err)
+			db, err := sqlconnect.NewDB(databricks.DatabaseType, []byte(configJSON), sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error {
+				return errors.New("refused")
+			}))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			require.ErrorContains(t, db.PingContext(ctx), "looking up databricks oauth token endpoint",
+				"the token endpoint lookup should be refused before any query")
 		})
 	})
 
