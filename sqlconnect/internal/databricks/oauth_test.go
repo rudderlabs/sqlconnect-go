@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -40,9 +42,9 @@ func TestM2MAuthenticator(t *testing.T) {
 		return srv
 	}
 	// newClient sends requests for host to srv, and refuses 198.51.100.7.
-	newClient := func(srv *httptest.Server, seen *[]string) *http.Client {
+	newClient := func(srv *httptest.Server, seen *dialed) *http.Client {
 		guarded := util.GuardedDialContext(true, func(_, address string, _ syscall.RawConn) error {
-			*seen = append(*seen, address)
+			seen.add(address)
 			if h, _, _ := net.SplitHostPort(address); h == "198.51.100.7" {
 				return denied
 			}
@@ -66,7 +68,7 @@ func TestM2MAuthenticator(t *testing.T) {
 
 	t.Run("fetches a token through the client", func(t *testing.T) {
 		srv := newServer(t, "https://"+host+"/oidc/v1/token", false)
-		var seen []string
+		var seen dialed
 		req, err := authenticate(newClient(srv, &seen))
 		require.NoError(t, err)
 		require.Equal(t, "Bearer tok", req.Header.Get("Authorization"))
@@ -74,17 +76,35 @@ func TestM2MAuthenticator(t *testing.T) {
 
 	t.Run("refuses a token endpoint on a refused IP", func(t *testing.T) {
 		srv := newServer(t, blockedURL, false)
-		var seen []string
+		var seen dialed
 		_, err := authenticate(newClient(srv, &seen))
 		require.ErrorIs(t, err, denied)
-		require.Contains(t, seen, "198.51.100.7:443")
+		require.Contains(t, seen.addresses(), "198.51.100.7:443")
 	})
 
 	t.Run("refuses a discovery redirect to a refused IP", func(t *testing.T) {
 		srv := newServer(t, "", true)
-		var seen []string
+		var seen dialed
 		_, err := authenticate(newClient(srv, &seen))
 		require.ErrorIs(t, err, denied)
-		require.Contains(t, seen, "198.51.100.7:443")
+		require.Contains(t, seen.addresses(), "198.51.100.7:443")
 	})
+}
+
+// dialed records dialled addresses; the transport dials from its own goroutines.
+type dialed struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (d *dialed) add(address string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.list = append(d.list, address)
+}
+
+func (d *dialed) addresses() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.list)
 }
