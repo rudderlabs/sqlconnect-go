@@ -42,6 +42,7 @@ func TestPostgresDB(t *testing.T) {
 		strings.ToLower,
 		integrationtest.Options{
 			LegacySupport: true,
+			ExtraTests:    integrationtest.TestListColumnsAfterDropColumn,
 		},
 	)
 
