@@ -99,8 +99,10 @@ func TestDatabricksDB(t *testing.T) {
 			t.Cleanup(func() { _ = db.Close() })
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			require.ErrorContains(t, db.PingContext(ctx), "looking up databricks oauth token endpoint",
-				"the token endpoint lookup should be refused before any query")
+			err = db.PingContext(ctx)
+			require.Error(t, err)
+			// azure hosts request the token straight away, the others look its endpoint up first
+			require.Regexp(t, `/oidc/[^"]*": dial tcp [^ ]+: refused`, err.Error(), "the oauth request should be refused before any query")
 		})
 	})
 
