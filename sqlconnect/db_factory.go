@@ -103,6 +103,11 @@ type DialControl func(network, address string, c syscall.RawConn) error
 // Fabric clients run it on the SQL endpoint's connections only, not on the
 // Entra token or Fabric API requests. Nil controls, and Databricks clients with
 // an SSH tunnel, whose bastion dials the warehouse, are rejected.
+//
+// Databricks retries a refused dial like any network error, so the caller may
+// get the context's deadline error rather than the control's. Its driver also
+// shares one telemetry client between clients of the same host, so telemetry
+// requests may run another client's control.
 func WithDialControl(control DialControl) DBOption {
 	return withDialControl{control: control}
 }

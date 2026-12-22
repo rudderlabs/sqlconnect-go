@@ -20,7 +20,7 @@ import (
 const (
 	DatabaseType = "databricks"
 
-	oauthTimeout = 30 * time.Second
+	oauthTimeout = 10 * time.Second // the driver's own per-request discovery timeout
 )
 
 // NewDB creates a new databricks db client
