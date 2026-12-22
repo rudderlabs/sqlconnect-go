@@ -65,7 +65,7 @@ func newDB(configJson json.RawMessage, dialControl util.DialControl) (*DB, error
 		opts = append(opts, databricks.WithTransport(guardedTransport))
 	}
 	switch {
-	case config.UseOAuth && guardedTransport != nil && config.OAuthClientID != "" && config.OAuthClientSecret != "":
+	case config.UseOAuth && dialControl != nil && guardedTransport != nil && config.OAuthClientID != "" && config.OAuthClientSecret != "":
 		client := &http.Client{Transport: guardedTransport, Timeout: oauthTimeout}
 		opts = append(opts, databricks.WithAuthenticator(newM2MAuthenticator(config.OAuthClientID, config.OAuthClientSecret, config.Host, client)))
 	case config.UseOAuth:

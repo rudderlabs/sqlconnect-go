@@ -16,12 +16,12 @@ import (
 //
 // It is enforced only on connections opened through a guarded driver path:
 // mysql, postgres, redshift over the Postgres/JDBC path, snowflake, databricks
-// (including its OAuth discovery and token requests), fabric's SQL endpoint and
-// trino. Other outbound paths are not covered and rely on the network layer
+// and trino. Other outbound paths are not covered and rely on the network layer
 // instead — among them clickhouse (which has its own dial guard), the Redshift
 // Data API (AWS SDK), bigquery's token_uri exchange, the SSH bastion dial, and
-// Databricks OAuth over an SSH tunnel. Treat it as defence in depth, not the
-// sole egress control. WithDialControl adds per-client checks on the same paths.
+// OAuth/OIDC discovery and token requests. Fabric and Databricks OAuth are
+// covered only for clients opened with WithDialControl. Treat it as defence in
+// depth, not the sole egress control.
 func SetEgressPolicy(blockedCIDRs []string) error {
 	parsed := make([]*net.IPNet, 0, len(blockedCIDRs))
 	for _, s := range blockedCIDRs {

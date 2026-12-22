@@ -108,8 +108,8 @@ func TestDialControl(t *testing.T) {
 		require.Equal(t, []string{"192.0.2.10:1433"}, seen)
 	})
 
-	t.Run("applies the egress policy", func(t *testing.T) {
-		db := open(t) // config parsing checks the policy too, so set it after
+	t.Run("applies the egress policy with a control", func(t *testing.T) {
+		db := open(t, sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error { return nil })) // config parsing checks the policy too, so set it after
 		require.NoError(t, sqlconnect.SetEgressPolicy([]string{"192.0.2.10/32"}))
 		t.Cleanup(func() { _ = sqlconnect.SetEgressPolicy(nil) })
 		var blocked *util.BlockedHostError

@@ -41,8 +41,10 @@ func newDB(configJSON json.RawMessage, dialControl util.DialControl) (*DB, error
 	if err != nil {
 		return nil, fmt.Errorf("creating Entra SQL connector: %w", err)
 	}
-	// The driver dials every resolved IP, and any server redirect, through this dialer.
-	connector.Dialer = util.NewGuardedDialer(false, dialControl)
+	if dialControl != nil {
+		// The driver dials every resolved IP, and any server redirect, through this dialer.
+		connector.Dialer = util.NewGuardedDialer(false, dialControl)
+	}
 	db := sql.OpenDB(connector)
 
 	return &DB{DB: base.NewDB(
