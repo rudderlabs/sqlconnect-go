@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"syscall"
 
 	"golang.org/x/oauth2"
 )
@@ -12,6 +13,7 @@ import (
 var (
 	errNilBigQueryTokenSource = errors.New("bigquery token source is nil")
 	errNilDBOption            = errors.New("database option is nil")
+	errNilDialControl         = errors.New("dial control is nil")
 )
 
 // NewDB creates a new database client for the provided name. It returns an error
@@ -48,6 +50,7 @@ type DBOption interface {
 
 type dbOptions struct {
 	bigQueryTokenSource oauth2.TokenSource
+	dialControl         func(network, address string, c syscall.RawConn) error
 }
 
 type withBigQueryTokenSource struct {
@@ -75,17 +78,48 @@ func WithBigQueryTokenSource(tokenSource oauth2.TokenSource) DBOption {
 	return withBigQueryTokenSource{tokenSource: tokenSource}
 }
 
+type withDialControl struct {
+	control func(network, address string, c syscall.RawConn) error
+}
+
+func (o withDialControl) apply(name string, opts *dbOptions) error {
+	if o.control == nil {
+		return errNilDialControl
+	}
+	if name != "databricks" && name != "fabric" {
+		return fmt.Errorf("dial control is only supported for databricks and fabric, not %s", name)
+	}
+	opts.dialControl = o.control
+	return nil
+}
+
+// WithDialControl adds control to the checks that databricks and fabric clients
+// run on every IP they dial, after the egress policy's (see SetEgressPolicy): a
+// non-nil error refuses the connection and is returned, wrapped, by the call
+// that needed it. It covers queries, redirects, Databricks CloudFetch downloads
+// and OAuth requests, but not connections through an SSH tunnel, whose bastion
+// reaches the warehouse. Nil controls are rejected.
+func WithDialControl(control func(network, address string, c syscall.RawConn) error) DBOption {
+	return withDialControl{control: control}
+}
+
 // DBFactory creates a database client from its JSON configuration.
 type DBFactory func(credentialsJSON json.RawMessage) (DB, error)
 
 // DBFactoryOptions contains options for database factories that support them.
 type DBFactoryOptions struct {
 	bigQueryTokenSource oauth2.TokenSource
+	dialControl         func(network, address string, c syscall.RawConn) error
 }
 
 // BigQueryTokenSource returns the caller-supplied token source for BigQuery, if any.
 func (o DBFactoryOptions) BigQueryTokenSource() oauth2.TokenSource {
 	return o.bigQueryTokenSource
+}
+
+// DialControl returns the caller-supplied dial control, if any.
+func (o DBFactoryOptions) DialControl() func(network, address string, c syscall.RawConn) error {
+	return o.dialControl
 }
 
 // DBFactoryWithOptions creates a database client with factory options.

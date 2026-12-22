@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"time"
 
 	databricks "github.com/databricks/databricks-sql-go"
 	"github.com/samber/lo"
@@ -16,10 +18,16 @@ import (
 
 const (
 	DatabaseType = "databricks"
+
+	oauthTimeout = 30 * time.Second
 )
 
 // NewDB creates a new databricks db client
 func NewDB(configJson json.RawMessage) (*DB, error) {
+	return newDB(configJson, nil)
+}
+
+func newDB(configJson json.RawMessage, dialControl util.DialControl) (*DB, error) {
 	var config Config
 	err := config.Parse(configJson)
 	if err != nil {
@@ -40,12 +48,8 @@ func NewDB(configJson json.RawMessage) (*DB, error) {
 		databricks.WithSessionParams(config.SessionParams),
 		databricks.WithUserAgentEntry("Rudderstack"),
 	)
-	if config.UseOAuth {
-		opts = append(opts, databricks.WithClientCredentials(config.OAuthClientID, config.OAuthClientSecret))
-	} else {
-		opts = append(opts, databricks.WithAccessToken(config.Token))
-	}
 	tunnelCloser := sshtunnel.NoTunnelCloser
+	var guardedTransport *http.Transport
 	if config.TunnelInfo != nil {
 		tunnel, err := sshtunnel.NewSocks5Tunnel(*config.TunnelInfo)
 		if err != nil {
@@ -57,7 +61,17 @@ func NewDB(configJson json.RawMessage) (*DB, error) {
 	} else {
 		// No tunnel: guard the HTTPS transport's dialer so the dialled IP is
 		// checked against the egress policy.
-		opts = append(opts, databricks.WithTransport(util.GuardedHTTPTransport(config.SkipHostValidation)))
+		guardedTransport = util.GuardedHTTPTransport(config.SkipHostValidation, dialControl)
+		opts = append(opts, databricks.WithTransport(guardedTransport))
+	}
+	switch {
+	case config.UseOAuth && guardedTransport != nil && config.OAuthClientID != "" && config.OAuthClientSecret != "":
+		client := &http.Client{Transport: guardedTransport, Timeout: oauthTimeout}
+		opts = append(opts, databricks.WithAuthenticator(newM2MAuthenticator(config.OAuthClientID, config.OAuthClientSecret, config.Host, client)))
+	case config.UseOAuth:
+		opts = append(opts, databricks.WithClientCredentials(config.OAuthClientID, config.OAuthClientSecret))
+	default:
+		opts = append(opts, databricks.WithAccessToken(config.Token))
 	}
 
 	connector, err := databricks.NewConnector(opts...)
@@ -137,8 +151,8 @@ func NewDB(configJson json.RawMessage) (*DB, error) {
 }
 
 func init() {
-	sqlconnect.RegisterDBFactory(DatabaseType, func(credentialsJSON json.RawMessage) (sqlconnect.DB, error) {
-		return NewDB(credentialsJSON)
+	sqlconnect.RegisterDBFactoryWithOptions(DatabaseType, func(credentialsJSON json.RawMessage, opts sqlconnect.DBFactoryOptions) (sqlconnect.DB, error) {
+		return newDB(credentialsJSON, opts.DialControl())
 	})
 }
 

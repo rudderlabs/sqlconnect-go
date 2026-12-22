@@ -11,7 +11,7 @@ import (
 // is guarded by the egress policy. Use it for the HTTPS-based connectors
 // (snowflake, trino, databricks), so the TCP connection underneath each HTTPS
 // request is checked against the dialled IP.
-func GuardedHTTPTransport(allowLoopback bool) *http.Transport {
+func GuardedHTTPTransport(allowLoopback bool, extra ...DialControl) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		// http.DefaultTransport is a *http.Transport in the standard library;
@@ -21,7 +21,7 @@ func GuardedHTTPTransport(allowLoopback bool) *http.Transport {
 		base = &http.Transport{}
 	}
 	t := base.Clone()
-	t.DialContext = GuardedDialContext(allowLoopback)
+	t.DialContext = GuardedDialContext(allowLoopback, extra...)
 	return t
 }
 
@@ -34,8 +34,8 @@ type GuardedDialer struct {
 // NewGuardedDialer returns a GuardedDialer that enforces the egress policy. The
 // policy is re-read on every dial, so a later SetEgressPolicy takes effect
 // without reopening the connection.
-func NewGuardedDialer(allowLoopback bool) GuardedDialer {
-	return GuardedDialer{dial: GuardedDialContext(allowLoopback)}
+func NewGuardedDialer(allowLoopback bool, extra ...DialControl) GuardedDialer {
+	return GuardedDialer{dial: GuardedDialContext(allowLoopback, extra...)}
 }
 
 func (d GuardedDialer) Dial(network, address string) (net.Conn, error) {
