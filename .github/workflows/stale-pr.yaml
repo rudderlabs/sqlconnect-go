@@ -6,13 +6,18 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   prs:
     name: cleanup
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     permissions:
-      pull-requests: write
+      pull-requests: write # actions/stale labels, comments on and closes PRs
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -32,8 +37,10 @@ jobs:
   branches:
       name: cleanup old branches
       runs-on: ubuntu-latest
+      timeout-minutes: 15
       permissions:
-        contents: write
+        contents: write # delete-old-branches-action deletes branches
+        pull-requests: read # exclude_open_pr_branches lists open PRs
       steps:
         - name: Harden the runner (Audit all outbound calls)
           uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
@@ -42,6 +49,8 @@ jobs:
 
         - name: Checkout repository
           uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+          with:
+            persist-credentials: false
         - name: Run delete-old-branches-action
           uses: beatlabs/delete-old-branches-action@4eeeb8740ff8b3cb310296ddd6b43c3387734588 # v0.0.11
           with:
