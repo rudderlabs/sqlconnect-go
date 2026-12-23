@@ -3,6 +3,7 @@ package sqlconnect_test
 import (
 	"encoding/json"
 	"errors"
+	"syscall"
 	"testing"
 	"time"
 
@@ -133,4 +134,17 @@ type pointerTokenSource struct{}
 
 func (*pointerTokenSource) Token() (*oauth2.Token, error) {
 	return &oauth2.Token{AccessToken: "test-token"}, nil
+}
+
+func TestNewDBRejectsInvalidDialControl(t *testing.T) {
+	_, err := sqlconnect.NewDB("databricks", nil, sqlconnect.WithDialControl(nil))
+	require.ErrorContains(t, err, "dial control is nil")
+
+	const factoryName = "test-dial-control"
+	sqlconnect.RegisterDBFactoryWithOptions(factoryName, func(json.RawMessage, sqlconnect.DBFactoryOptions) (sqlconnect.DB, error) {
+		t.Fatal("it should not pass a dial control to a factory that ignores it")
+		return nil, errors.New("unexpected factory call")
+	})
+	_, err = sqlconnect.NewDB(factoryName, nil, sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error { return nil }))
+	require.ErrorContains(t, err, "only supported for databricks and fabric")
 }

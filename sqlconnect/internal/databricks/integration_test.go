@@ -1,8 +1,12 @@
 package databricks_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,6 +74,34 @@ func TestDatabricksDB(t *testing.T) {
 				SpecialCharactersInQuotedTable: "_A",
 			},
 		)
+
+		t.Run("through a dial control", func(t *testing.T) {
+			var calls atomic.Int64
+			db, err := sqlconnect.NewDB(databricks.DatabaseType, []byte(configJSON), sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error {
+				calls.Add(1)
+				return nil
+			}))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			require.NoError(t, db.PingContext(ctx))
+			require.Positive(t, calls.Load(), "the oauth and query requests should go through the control")
+		})
+
+		t.Run("through a refusing dial control", func(t *testing.T) {
+			configJSON, err := sjson.Set(configJSON, "retryAttempts", 1)
+			require.NoError(t, err)
+			db, err := sqlconnect.NewDB(databricks.DatabaseType, []byte(configJSON), sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error {
+				return errors.New("refused")
+			}))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			require.ErrorContains(t, db.PingContext(ctx), "/oidc/",
+				"the oauth request should be refused before any query")
+		})
 	})
 
 	t.Run("default catalog", func(t *testing.T) {

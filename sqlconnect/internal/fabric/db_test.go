@@ -1,13 +1,18 @@
 package fabric
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/base"
+	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/util"
 )
 
 func TestNewDBBuildsAzureADConnector(t *testing.T) {
@@ -77,4 +82,37 @@ func TestFabricCatalogMetadataCommandsGuardMissingCatalogs(t *testing.T) {
 	require.Equal(t, "column_name", nameColumn)
 	require.Equal(t, "data_type", typeColumn)
 	require.Equal(t, `IF DB_ID(N'missing') IS NULL SELECT CAST(NULL AS NVARCHAR(128)) AS column_name, CAST(NULL AS NVARCHAR(128)) AS data_type WHERE 1 = 0 ELSE EXEC(N'SELECT COLUMN_NAME AS column_name, DATA_TYPE AS data_type FROM "missing".INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ''public'' AND TABLE_NAME = ''events'' ORDER BY ORDINAL_POSITION ASC')`, listColumns)
+}
+
+func TestDialControl(t *testing.T) {
+	open := func(t *testing.T, opts ...sqlconnect.DBOption) sqlconnect.DB {
+		db, err := sqlconnect.NewDB(DatabaseType, json.RawMessage(`{"host":"192.0.2.10","database":"warehouse","tenantId":"tenant","clientId":"client","clientSecret":"secret"}`), opts...)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	ping := func(db sqlconnect.DB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return db.PingContext(ctx)
+	}
+
+	t.Run("refuses the dialed IP", func(t *testing.T) {
+		denied := errors.New("denied")
+		var seen []string
+		err := ping(open(t, sqlconnect.WithDialControl(func(_, address string, _ syscall.RawConn) error {
+			seen = append(seen, address)
+			return denied
+		})))
+		require.ErrorIs(t, err, denied)
+		require.Equal(t, []string{"192.0.2.10:1433"}, seen)
+	})
+
+	t.Run("applies the egress policy with a control", func(t *testing.T) {
+		db := open(t, sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error { return nil })) // config parsing checks the policy too, so set it after
+		require.NoError(t, sqlconnect.SetEgressPolicy([]string{"192.0.2.10/32"}))
+		t.Cleanup(func() { _ = sqlconnect.SetEgressPolicy(nil) })
+		var blocked *util.BlockedHostError
+		require.ErrorAs(t, ping(db), &blocked)
+	})
 }
