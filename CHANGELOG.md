@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.39.0](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.4...v1.39.0) (2026-12-23)
+
+
+### Features
+
+* dial control for databricks and fabric connections ([#635](https://github.com/rudderlabs/sqlconnect-go/issues/635)) ([8f887c5](https://github.com/rudderlabs/sqlconnect-go/commit/8f887c5c8bf33c71962eb19ec70b65fe4a72dbb1))
+
+
+### Bug Fixes
+
+* **redshift:** list columns with SHOW COLUMNS, scoped to one table ([#623](https://github.com/rudderlabs/sqlconnect-go/issues/623)) ([946eed7](https://github.com/rudderlabs/sqlconnect-go/commit/946eed743bb8be530261206634de01a84d6c068a))
+
+
+### Miscellaneous
+
+* list only live columns after a column is dropped ([#637](https://github.com/rudderlabs/sqlconnect-go/issues/637)) ([c418c12](https://github.com/rudderlabs/sqlconnect-go/commit/c418c12ace52538acaa2093559c49567af17c96c))
+* scope workflow permissions and add job timeouts ([#636](https://github.com/rudderlabs/sqlconnect-go/issues/636)) ([ce44e9c](https://github.com/rudderlabs/sqlconnect-go/commit/ce44e9c366ea9c223268cc028ffee3ec18a530de))
+
 ## [1.38.4](https://github.com/rudderlabs/sqlconnect-go/compare/v1.38.3...v1.38.4) (2026-12-15)
 
 
