@@ -95,6 +95,7 @@ func NewDB(db *sql.DB, tunnelCloser func() error, opts ...Option) *DB {
 }
 
 type DB struct {
+	tx *sql.Tx
 	*sql.DB
 	sqlconnect.Dialect
 	tunnelCloser func() error // closer for the ssh tunnel to be called on close

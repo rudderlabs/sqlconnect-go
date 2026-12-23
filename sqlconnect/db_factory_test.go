@@ -5,12 +5,18 @@ import (
 	"errors"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 )
+
+func TestConnectTimeoutUnsupported(t *testing.T) {
+	_, err := sqlconnect.NewDB("redshift", nil, sqlconnect.WithConnectTimeout(time.Second))
+	require.ErrorContains(t, err, "not supported")
+}
 
 func TestNewDB(t *testing.T) {
 	_, err := sqlconnect.NewDB("invalid", []byte{})

@@ -2,7 +2,10 @@ package postgres
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/lib/pq" // postgres driver
 
@@ -18,6 +21,13 @@ const (
 
 // NewDB creates a new postgres db client
 func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
+	return newDB(credentialsJSON, 0)
+}
+
+func newDB(credentialsJSON json.RawMessage, connectTimeout time.Duration) (*DB, error) {
+	if connectTimeout < 0 || connectTimeout%time.Second != 0 {
+		return nil, errors.New("postgres connect timeout must be a non-negative whole number of seconds")
+	}
 	var config Config
 	err := config.Parse(credentialsJSON)
 	if err != nil {
@@ -39,12 +49,20 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 	// Open through a pq connector with a guarded dialer so the dialled IP is
 	// checked against the egress policy. When a tunnel is active the driver
 	// dials the local tunnel endpoint (loopback), so loopback is allowed then.
-	connector, err := pq.NewConnector(config.ConnectionString())
+	connector, err := pq.NewConnector(config.connectionString(connectTimeout))
 	if err != nil {
 		return nil, err
 	}
-	connector.Dialer(util.NewGuardedDialer(config.SkipHostValidation || config.TunnelInfo != nil))
-	db := sql.OpenDB(connector)
+	dialer := util.NewGuardedDialer(config.SkipHostValidation || config.TunnelInfo != nil)
+	var pool driver.Connector = connector
+	if connectTimeout > 0 {
+		guard := &sessionConnector{connector, dialer}
+		connector.Dialer(guard)
+		pool = guard
+	} else {
+		connector.Dialer(dialer)
+	}
+	db := sql.OpenDB(pool)
 
 	return &DB{
 		DB: base.NewDB(
@@ -58,8 +76,8 @@ func NewDB(credentialsJSON json.RawMessage) (*DB, error) {
 }
 
 func init() {
-	sqlconnect.RegisterDBFactory(DatabaseType, func(credentialsJSON json.RawMessage) (sqlconnect.DB, error) {
-		return NewDB(credentialsJSON)
+	sqlconnect.RegisterDBFactoryWithOptions(DatabaseType, func(credentialsJSON json.RawMessage, opts sqlconnect.DBFactoryOptions) (sqlconnect.DB, error) {
+		return newDB(credentialsJSON, opts.ConnectTimeout())
 	})
 }
 
