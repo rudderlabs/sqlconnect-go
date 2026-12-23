@@ -58,10 +58,14 @@ func blockedReason(ip net.IP, allowLoopback bool) string {
 	return ""
 }
 
+// DialControl is a net.Dialer Control function: a non-nil error refuses the connection.
+type DialControl = func(network, address string, c syscall.RawConn) error
+
 // GuardedDialContext returns a dial function that checks each resolved address
-// against the process-wide egress policy before connecting.
-func GuardedDialContext(allowLoopback bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
-	ctrl := func(_, address string, _ syscall.RawConn) error {
+// against the process-wide egress policy, then against each non-nil extra
+// control, before connecting.
+func GuardedDialContext(allowLoopback bool, extra ...DialControl) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	ctrl := func(network, address string, c syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
@@ -72,6 +76,14 @@ func GuardedDialContext(allowLoopback bool) func(ctx context.Context, network, a
 		}
 		if reason := blockedReason(ip, allowLoopback); reason != "" {
 			return &BlockedHostError{IP: ip, Reason: reason}
+		}
+		for _, control := range extra {
+			if control == nil {
+				continue
+			}
+			if err := control(network, address, c); err != nil {
+				return err
+			}
 		}
 		return nil
 	}

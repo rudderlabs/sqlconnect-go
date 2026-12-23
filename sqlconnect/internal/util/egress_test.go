@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -73,5 +74,42 @@ func TestGuardedDialContext(t *testing.T) {
 		require.ErrorAs(t, err, &blocked)
 		require.Equal(t, "blocked range", blocked.Reason)
 		require.Equal(t, "connection to 172.20.0.1 blocked: blocked range", blocked.Error())
+	})
+}
+
+func TestGuardedDialContextExtraControl(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	addr := ln.Addr().String()
+	ctx := context.Background()
+
+	t.Run("refuses before connecting", func(t *testing.T) {
+		denied := errors.New("denied")
+		var seen []string
+		conn, err := GuardedDialContext(true, nil, func(_, address string, _ syscall.RawConn) error {
+			seen = append(seen, address)
+			return denied
+		})(ctx, "tcp", addr)
+		require.Nil(t, conn)
+		require.ErrorIs(t, err, denied)
+		require.Equal(t, []string{addr}, seen)
+	})
+
+	t.Run("runs after the egress policy", func(t *testing.T) {
+		called := false
+		_, err := GuardedDialContext(false, func(string, string, syscall.RawConn) error {
+			called = true
+			return nil
+		})(ctx, "tcp", addr)
+		var blocked *BlockedHostError
+		require.ErrorAs(t, err, &blocked)
+		require.False(t, called)
+	})
+
+	t.Run("allows", func(t *testing.T) {
+		conn, err := GuardedDialContext(true, func(string, string, syscall.RawConn) error { return nil })(ctx, "tcp", addr)
+		require.NoError(t, err)
+		require.NoError(t, conn.Close())
 	})
 }

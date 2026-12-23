@@ -14,12 +14,17 @@ import (
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect"
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/base"
 	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/sshtunnel"
+	"github.com/rudderlabs/sqlconnect-go/sqlconnect/internal/util"
 )
 
 const DatabaseType = "fabric"
 
 // NewDB creates a Microsoft Fabric SQL endpoint client.
 func NewDB(configJSON json.RawMessage) (*DB, error) {
+	return newDB(configJSON, nil)
+}
+
+func newDB(configJSON json.RawMessage, dialControl util.DialControl) (*DB, error) {
 	var config Config
 	if err := config.Parse(configJSON); err != nil {
 		return nil, err
@@ -36,6 +41,10 @@ func NewDB(configJSON json.RawMessage) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating Entra SQL connector: %w", err)
 	}
+	if dialControl != nil {
+		// The driver dials every resolved IP, and any server redirect, through this dialer.
+		connector.Dialer = util.NewGuardedDialer(false, dialControl)
+	}
 	db := sql.OpenDB(connector)
 
 	return &DB{DB: base.NewDB(
@@ -49,8 +58,8 @@ func NewDB(configJSON json.RawMessage) (*DB, error) {
 }
 
 func init() {
-	sqlconnect.RegisterDBFactory(DatabaseType, func(credentialsJSON json.RawMessage) (sqlconnect.DB, error) {
-		return NewDB(credentialsJSON)
+	sqlconnect.RegisterDBFactoryWithOptions(DatabaseType, func(credentialsJSON json.RawMessage, opts sqlconnect.DBFactoryOptions) (sqlconnect.DB, error) {
+		return newDB(credentialsJSON, opts.DialControl())
 	})
 }
 

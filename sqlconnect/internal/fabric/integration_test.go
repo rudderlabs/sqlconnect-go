@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -44,6 +47,20 @@ func TestFabricDB(t *testing.T) {
 			ExtraTests: testDropNonEmptySchema,
 		},
 	)
+
+	t.Run("through a dial control", func(t *testing.T) {
+		var calls atomic.Int64
+		db, err := sqlconnect.NewDB(fabric.DatabaseType, configJSONWithoutBootstrap, sqlconnect.WithDialControl(func(string, string, syscall.RawConn) error {
+			calls.Add(1)
+			return nil
+		}))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		require.NoError(t, db.PingContext(ctx))
+		require.Positive(t, calls.Load(), "the sql endpoint connection should go through the control")
+	})
 }
 
 func testDropNonEmptySchema(t *testing.T, db sqlconnect.DB) {
