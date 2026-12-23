@@ -84,6 +84,8 @@ func TestRedshiftDB(t *testing.T) {
 }
 
 func ExtraTests(t *testing.T, db sqlconnect.DB) {
+	integrationtest.TestListColumnsAfterDropColumn(t, db)
+
 	t.Run("list columns with non schema binding", func(t *testing.T) {
 		ctx := context.Background()
 		schema := sqlconnect.SchemaRef{Name: integrationtest.GenerateTestSchema(strings.ToLower)}

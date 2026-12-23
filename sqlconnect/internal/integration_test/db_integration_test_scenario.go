@@ -1274,6 +1274,31 @@ func TestDatabaseScenarios(t *testing.T, warehouse string, configJSON json.RawMe
 	}
 }
 
+func TestListColumnsAfterDropColumn(t *testing.T, db sqlconnect.DB) {
+	t.Run("list columns after a column is dropped", func(t *testing.T) {
+		ctx := context.Background()
+		schema := sqlconnect.SchemaRef{Name: GenerateTestSchema(strings.ToLower)}
+		require.NoError(t, db.CreateSchema(ctx, schema), "it should be able to create a schema")
+		t.Cleanup(func() {
+			require.NoError(t, db.DropSchema(ctx, schema), "it should be able to drop the schema")
+		})
+
+		table := sqlconnect.NewRelationRef("dropped_column", sqlconnect.WithSchema(schema.Name))
+		for _, stmt := range []string{
+			"CREATE TABLE %s (a INT, b INT, c INT)",
+			"ALTER TABLE %s DROP COLUMN b",
+		} {
+			_, err := db.ExecContext(ctx, fmt.Sprintf(stmt, db.QuoteTable(table)))
+			require.NoErrorf(t, err, "it should be able to execute %q", stmt)
+		}
+
+		columns, err := db.ListColumns(ctx, table)
+		require.NoError(t, err, "it should be able to list columns")
+		names := lo.Map(columns, func(col sqlconnect.ColumnRef, _ int) string { return col.Name })
+		require.Equal(t, []string{"a", "c"}, names, "it should return only the remaining columns")
+	})
+}
+
 func GenerateTestSchema(formatfn func(string) string) string {
 	return formatfn(fmt.Sprintf("tsqlcon_%s_%d", rand.String(12), time.Now().Unix()))
 }
